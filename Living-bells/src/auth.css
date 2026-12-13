@@ -27,3 +27,9 @@
 :root[data-theme="dark"] .auth-back { color:#ddd0ff; }
 .auth-theme-toggle { position:absolute; top:20px; right:20px; z-index:2; }
 @media(max-width:520px) { .auth-theme-toggle { top:10px; right:10px; } .auth-theme-toggle .theme-toggle-label { display:none; } }
+
+.auth-recovery-code-popup{display:grid;gap:12px;padding:18px;margin:12px 0;border:1px solid #8b5cf6;background:#f5f3ff;border-radius:16px;color:#2e1065;box-shadow:0 12px 32px rgba(46,16,101,.14)}
+.auth-recovery-code-popup p{margin:0;line-height:1.5}
+.auth-recovery-code-popup code{display:block;padding:14px;border-radius:10px;background:#fff;color:#2e1065;text-align:center;font-size:26px;font-weight:800;letter-spacing:7px;user-select:all}
+:root[data-theme="dark"] .auth-recovery-code-popup{background:#302447;border-color:#8b5cf6;color:#f4f0fb}
+:root[data-theme="dark"] .auth-recovery-code-popup code{background:#15121d;color:#f4f0fb}
