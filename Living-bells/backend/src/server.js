@@ -304,22 +304,8 @@ app.post('/api/auth/login', async (req, res, next) => {
     if (!user) return res.status(401).json({ message: 'Invalid email or password' })
     if (!user.isActive) return res.status(401).json({ message: 'This account is inactive. Contact your administrator.' })
 
-    // A Developer's initial credential is the server-side DEV_ADMIN_PASSWORD.
-    // Other accounts, and Developers after their initial password change, use bcrypt.
-    if (user.role !== 'DEV' || !user.mustChangePassword) {
-      if (!(await bcrypt.compare(password, user.passwordHash))) {
-        return res.status(401).json({ message: 'Invalid email or password' })
-      }
-    }
-
-    const flow = String(req.body?.flow || '')
-    const selectedRole = String(req.body?.role || '').toUpperCase()
-    if (flow !== 'lockscreen') {
-      return res.status(403).json({ message: 'All accounts must use the shared lock screen.' })
-    }
-    if (user.role !== selectedRole || !['ADMIN', 'STAFF', 'DEV'].includes(selectedRole)) {
-      return res.status(403).json({ message: 'The selected role does not match this account.' })
-    }
+    // The configured Render credential is valid only during first-time setup.
+    // Once setup is complete, the database password hash is the sole source of truth.
     if (user.role === 'DEV') {
       const configuredEmail = String(process.env.DEV_ADMIN_EMAIL || '').trim().toLowerCase()
       const configuredPassword = String(process.env.DEV_ADMIN_PASSWORD || '')
@@ -334,8 +320,18 @@ app.post('/api/auth/login', async (req, res, next) => {
       } else if (!(await bcrypt.compare(password, user.passwordHash))) {
         return res.status(401).json({ message: 'Invalid email or password' })
       }
+    } else if (!(await bcrypt.compare(password, user.passwordHash))) {
+      return res.status(401).json({ message: 'Invalid email or password' })
     }
 
+    const flow = String(req.body?.flow || '')
+    const selectedRole = String(req.body?.role || '').toUpperCase()
+    if (flow !== 'lockscreen') {
+      return res.status(403).json({ message: 'All accounts must use the shared lock screen.' })
+    }
+    if (user.role !== selectedRole || !['ADMIN', 'STAFF', 'DEV'].includes(selectedRole)) {
+      return res.status(403).json({ message: 'The selected role does not match this account.' })
+    }
     res.json({
       token: signToken(user),
       user: {
@@ -1934,11 +1930,10 @@ async function ensureDevAdmin() {
   if (existing) {
     if (existing.role !== 'DEV') {
       console.warn(`DEV_ADMIN_EMAIL is already used by a non-developer account: ${email}`)
-    } else if (process.env.DEV_ADMIN_REARM_SETUP === 'true') {
-      if (password.length < 8) throw new Error('DEV_ADMIN_PASSWORD must be at least 8 characters')
-      const passwordHash = await bcrypt.hash(password, 12)
-      await prisma.user.update({ where: { id: existing.id }, data: { passwordHash, mustChangePassword: true, isActive: true } })
-      console.log(`Developer first-login setup re-armed: ${email}`)
+    } else if (process.env.DEV_REARM_SETUP === 'true') {
+      // Never overwrite a persisted Developer password during startup. This legacy
+      // flag caused password resets on every restart while it remained enabled.
+      console.warn('DEV_REARM_SETUP is ignored; use the explicit Developer recovery flow instead.')
     }
     return
   }
