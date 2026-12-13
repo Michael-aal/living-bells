@@ -77,7 +77,7 @@ export default function Auth({ onAuthenticated, onBack, initialMode = 'login', t
       }
 
       if (mode === 'login') {
-        const result = await api.login({ email, password: form.password })
+        const result = await api.login({ email, password: form.password, flow: 'developer' })
         if (result.token) localStorage.setItem('living_bells_token', result.token)
         if (result.offline) localStorage.setItem('living_bells_offline_session', '1')
         else localStorage.removeItem('living_bells_offline_session')
@@ -212,7 +212,7 @@ export default function Auth({ onAuthenticated, onBack, initialMode = 'login', t
         {isRecovery ? <>Remembered your password? <button type="button" onClick={() => { setError(''); setMode('login') }}>Sign in</button></>
           : isApplication ? <>Already have an account? <button type="button" onClick={() => { setError(''); setNotice(''); setApplicationSubmitted(null); setMode('login') }}>Sign in</button></>
             : isActivation ? <>Have an activation problem? <button type="button" onClick={() => { setError(''); setMode('login') }}>Return to sign in</button></>
-              : isLogin ? <>Need a staff account? <button type="button" onClick={() => { setError(''); setMode('register'); setForm(current => ({ ...current, role: 'STAFF' })); setInvitation(null) }}>Register with staff code</button><span> · </span><button type="button" onClick={() => { setError(''); setNotice(''); setApplicationSubmitted(null); setMode('apply') }}>Apply for a church account</button><span> · </span><button type="button" onClick={() => { setError(''); setMode('recovery'); setRecovery(current => ({ ...current, email: form.email })) }}>Forgot developer password?</button></>
+              : isLogin ? <><button type="button" onClick={() => { setError(''); setMode('recovery'); setRecovery(current => ({ ...current, email: form.email })) }}>Forgot developer password?</button></>
                 : <>Already registered? <button type="button" onClick={() => { setError(''); setMode('login'); setInvitation(null) }}>Sign in</button></>}
       </div>
     </section>
