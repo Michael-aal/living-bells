@@ -931,6 +931,7 @@ app.delete('/api/dev/admins/:id', requireDevReady, async (req, res, next) => {
     const replacementEmail = `deleted-admin-${id}-${Date.now()}@deleted.invalid`
     const randomPasswordHash = await bcrypt.hash(crypto.randomBytes(48).toString('hex'), 12)
     await prisma.$transaction(async tx => {
+      const deletedAt = new Date()
       await tx.user.update({
         where: { id },
         data: {
@@ -938,12 +939,34 @@ app.delete('/api/dev/admins/:id', requireDevReady, async (req, res, next) => {
           email: replacementEmail,
           passwordHash: randomPasswordHash,
           isActive: false,
-          deletedAt: new Date(),
+          deletedAt,
         },
       })
-      if (admin.churchId) await tx.church.update({ where: { id: admin.churchId }, data: { isActive: false } })
+      if (admin.churchId) {
+        await tx.church.update({ where: { id: admin.churchId }, data: { isActive: false } })
+        const churchStaff = await tx.user.findMany({
+          where: { role: 'STAFF', churchId: admin.churchId, deletedAt: null },
+          select: { id: true },
+        })
+        for (const member of churchStaff) {
+          await tx.user.update({
+            where: { id: member.id },
+            data: {
+              name: 'Deleted staff member',
+              email: `deleted-staff-${member.id}-${Date.now()}-${crypto.randomBytes(4).toString('hex')}@deleted.invalid`,
+              passwordHash: await bcrypt.hash(crypto.randomBytes(48).toString('hex'), 12),
+              isActive: false,
+              deletedAt,
+              resetTokenHash: null,
+              resetTokenExpiresAt: null,
+              emailVerifyTokenHash: null,
+              emailVerifyExpiresAt: null,
+            },
+          })
+        }
+      }
     })
-    res.json({ message: 'Administrator account deleted. Its church and staff access are deactivated; church records and staff accounts are preserved.' })
+    res.json({ message: 'Administrator account deleted. Its church is deactivated and all staff accounts are retired; historical church records are preserved.' })
   } catch (error) {
     next(error)
   }
@@ -983,16 +1006,16 @@ app.post('/api/dev/developers', requireDevReady, async (req, res, next) => {
 app.get('/api/dev/overview', requireDevReady, async (_req, res, next) => {
   try {
     const [total, active, staff, admins, developers, activities, attendance, finances, weeklyReports, pendingInvitations, latestReport] = await Promise.all([
-      prisma.user.count(),
-      prisma.user.count({ where: { isActive: true } }),
-      prisma.user.count({ where: { role: 'STAFF' } }),
-      prisma.user.count({ where: { role: 'ADMIN' } }),
-      prisma.user.count({ where: { role: 'DEV' } }),
+      prisma.user.count({ where: { deletedAt: null } }),
+      prisma.user.count({ where: { isActive: true, deletedAt: null } }),
+      prisma.user.count({ where: { role: 'STAFF', deletedAt: null } }),
+      prisma.user.count({ where: { role: 'ADMIN', deletedAt: null } }),
+      prisma.user.count({ where: { role: 'DEV', deletedAt: null } }),
       prisma.activity.count(),
       prisma.attendance.count(),
       prisma.financialRecord.count(),
       prisma.weeklyReport.count(),
-      prisma.staffInvitation.count({ where: { usedAt: null, expiresAt: { gt: new Date() } } }),
+      prisma.staffInvitation.count({ where: { usedAt: null, expiresAt: { gt: new Date() }, ...(req.user.role === 'DEV' ? {} : { churchId: req.user.churchId }) } }),
       prisma.weeklyReport.findFirst({ orderBy: { reportDate: 'desc' }, select: { reportDate: true, updatedAt: true } }),
     ])
 
@@ -1756,20 +1779,20 @@ app.get('/api/admin/staff/invitations', requireAdmin, async (req, res, next) => 
   } catch (error) { next(error) }
 })
 
-app.get('/api/admin/staff/count', requireAdmin, async (_req, res, next) => {
+app.get('/api/admin/staff/count', requireAdmin, async (req, res, next) => {
   try {
     const [active, pending] = await Promise.all([
-      prisma.user.count({ where: { role: 'STAFF', isActive: true } }),
+      prisma.user.count({ where: { role: 'STAFF', isActive: true, deletedAt: null, ...(req.user.role === 'DEV' ? {} : { churchId: req.user.churchId }) } }),
       prisma.staffInvitation.count({ where: { usedAt: null, expiresAt: { gt: new Date() } } }),
     ])
     res.json({ active, pending, total: active + pending })
   } catch (error) { next(error) }
 })
 
-app.get('/api/admin/staff', requireAdmin, async (_req, res, next) => {
+app.get('/api/admin/staff', requireAdmin, async (req, res, next) => {
   try {
     const staff = await prisma.user.findMany({
-      where: { role: 'STAFF' },
+      where: { role: 'STAFF', deletedAt: null, ...(req.user.role === 'DEV' ? {} : { churchId: req.user.churchId }) },
       orderBy: { name: 'asc' },
       select: {
         id: true, name: true, email: true, role: true, department: true, position: true, isActive: true, emailVerifiedAt: true, createdAt: true,
@@ -1791,7 +1814,7 @@ app.patch('/api/admin/staff/:staffId/status', requireAdmin, async (req, res, nex
     const staffId = Number(req.params.staffId)
     if (!Number.isInteger(staffId)) return res.status(400).json({ message: 'Invalid staff id' })
     const isActive = Boolean(req.body?.isActive)
-    const staff = await prisma.user.findFirst({ where: { id: staffId, role: 'STAFF' }, select: { id: true, isActive: true } })
+    const staff = await prisma.user.findFirst({ where: { id: staffId, role: 'STAFF', deletedAt: null, ...(req.user.role === 'DEV' ? {} : { churchId: req.user.churchId }) }, select: { id: true, isActive: true } })
     if (!staff) return res.status(404).json({ message: 'Staff member not found' })
     const updated = await prisma.user.update({ where: { id: staffId }, data: { isActive }, select: { id: true, isActive: true } })
     res.json(updated)
@@ -1802,10 +1825,27 @@ app.delete('/api/admin/staff/:staffId', requireAdmin, async (req, res, next) => 
   try {
     const staffId = Number(req.params.staffId)
     if (!Number.isInteger(staffId)) return res.status(400).json({ message: 'Invalid staff id' })
-    const staff = await prisma.user.findFirst({ where: { id: staffId, role: 'STAFF' }, select: { id: true, name: true } })
+    const staff = await prisma.user.findFirst({
+      where: { id: staffId, role: 'STAFF', deletedAt: null, ...(req.user.role === 'DEV' ? {} : { churchId: req.user.churchId }) },
+      select: { id: true },
+    })
     if (!staff) return res.status(404).json({ message: 'Staff member not found' })
-    await prisma.user.delete({ where: { id: staffId } })
-    res.json({ message: 'Staff account permanently deleted', id: staffId })
+    const deletedAt = new Date()
+    await prisma.user.update({
+      where: { id: staffId },
+      data: {
+        name: 'Deleted staff member',
+        email: `deleted-staff-${staffId}-${Date.now()}-${crypto.randomBytes(4).toString('hex')}@deleted.invalid`,
+        passwordHash: await bcrypt.hash(crypto.randomBytes(48).toString('hex'), 12),
+        isActive: false,
+        deletedAt,
+        resetTokenHash: null,
+        resetTokenExpiresAt: null,
+        emailVerifyTokenHash: null,
+        emailVerifyExpiresAt: null,
+      },
+    })
+    res.json({ message: 'Staff account deleted and deactivated. Historical records are preserved.', id: staffId })
   } catch (error) { next(error) }
 })
 
@@ -1813,7 +1853,7 @@ app.get('/api/admin/staff/:staffId/reviews', requireAdmin, async (req, res, next
   try {
     const staffId = Number(req.params.staffId)
     if (!Number.isInteger(staffId)) return res.status(400).json({ message: 'Invalid staff id' })
-    const staff = await prisma.user.findFirst({ where: { id: staffId, role: 'STAFF' }, select: { id: true } })
+    const staff = await prisma.user.findFirst({ where: { id: staffId, role: 'STAFF', deletedAt: null, ...(req.user.role === 'DEV' ? {} : { churchId: req.user.churchId }) }, select: { id: true } })
     if (!staff) return res.status(404).json({ message: 'Staff member not found' })
     const reviews = await prisma.sundayReview.findMany({
       where: { staffId },
