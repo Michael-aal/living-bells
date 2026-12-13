@@ -26,7 +26,6 @@ export default function Auth({ onAuthenticated, onBack, initialMode = 'login', t
     try {
       const result = await api.staffInvitationPreview(code)
       setInvitation(result)
-      setForm(current => ({ ...current, name: result.name, email: result.email, department: result.department }))
     } catch (err) {
       setInvitation(null)
       setError(err.message || 'Invalid staff code')
@@ -102,6 +101,8 @@ export default function Auth({ onAuthenticated, onBack, initialMode = 'login', t
         password: form.password,
         role: form.role,
         inviteCode: form.role === 'STAFF' ? form.inviteCode : undefined,
+        department: form.role === 'STAFF' ? form.department : undefined,
+        position: form.role === 'STAFF' ? form.position : undefined,
       })
 
       localStorage.setItem('living_bells_token', result.token)
@@ -181,13 +182,18 @@ export default function Auth({ onAuthenticated, onBack, initialMode = 'login', t
           <button type="button" className="secondary wide" disabled={checkingCode || !form.inviteCode.trim()} onClick={checkInvitation}>{checkingCode ? 'Checking code…' : 'Continue'}</button>
         </>}
 
-        {isStaffRegistration && invitation && <div className="invite-details">
-          <span className="eyebrow">Staff details</span>
-          <b>{invitation.name}</b>
-          <span>{invitation.email}</span>
-          <span>{invitation.department}</span>
-          <button type="button" className="secondary small-button" onClick={() => { setInvitation(null); update('password', ''); update('confirmPassword', '') }}>Change code</button>
-        </div>}
+        {isStaffRegistration && invitation && <>
+          <div className="invite-details">
+            <span className="eyebrow">Code verified</span>
+            <b>Invitation valid</b>
+            <span>This code expires at {new Date(invitation.expiresAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}. Complete registration before then.</span>
+            <button type="button" className="secondary small-button" onClick={() => { setInvitation(null); update('password', ''); update('confirmPassword', '') }}>Change code</button>
+          </div>
+          <label>Full name<input value={form.name} onChange={e => update('name', e.target.value)} autoComplete="name" required /></label>
+          <label>Email<input type="email" value={form.email} onChange={e => update('email', e.target.value)} autoComplete="email" required /></label>
+          <label>Department (optional)<select value={form.department} onChange={e => update('department', e.target.value)}><option value="">Select department</option>{['Media', 'Technical', 'Security', 'Secretary', 'Others'].map(item => <option key={item}>{item}</option>)}</select></label>
+          <label>Position (optional)<input value={form.position} onChange={e => update('position', e.target.value)} placeholder="Your role or position" /></label>
+        </>}
 
 
         {(!isRecovery && !isApplication && (isLogin || isActivation || (mode === 'register' && invitation))) && <>
