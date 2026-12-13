@@ -332,22 +332,6 @@ app.post('/api/auth/login', async (req, res, next) => {
     if (user.role !== selectedRole || !['ADMIN', 'STAFF', 'DEV'].includes(selectedRole)) {
       return res.status(403).json({ message: 'The selected role does not match this account.' })
     }
-    if (user.role === 'DEV') {
-      const configuredEmail = String(process.env.DEV_ADMIN_EMAIL || '').trim().toLowerCase()
-      const configuredPassword = String(process.env.DEV_ADMIN_PASSWORD || '')
-      if (!configuredEmail || !configuredPassword || email !== configuredEmail) {
-        return res.status(503).json({ message: 'Developer sign-in is not configured. Check the backend environment.' })
-      }
-      if (user.mustChangePassword) {
-        const submitted = Buffer.from(password)
-        const expected = Buffer.from(configuredPassword)
-        const matches = submitted.length === expected.length && crypto.timingSafeEqual(submitted, expected)
-        if (!matches) return res.status(401).json({ message: 'Invalid email or password' })
-      } else if (!(await bcrypt.compare(password, user.passwordHash))) {
-        return res.status(401).json({ message: 'Invalid email or password' })
-      }
-    }
-
     res.json({
       token: signToken(user),
       user: {
