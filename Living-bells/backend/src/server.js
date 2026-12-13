@@ -304,7 +304,19 @@ app.post('/api/auth/login', async (req, res, next) => {
     if (!user || !(await bcrypt.compare(password, user.passwordHash))) {
       return res.status(401).json({ message: 'Invalid email or password' })
     }
-    if (!user.isActive) return res.status(401).json({ message: 'This staff account is inactive. Contact an admin.' })
+    if (!user.isActive) return res.status(401).json({ message: 'This account is inactive. Contact your administrator.' })
+
+    const flow = String(req.body?.flow || '')
+    const selectedRole = String(req.body?.role || '').toUpperCase()
+    if (user.role === 'DEV' && flow !== 'developer') {
+      return res.status(403).json({ message: 'Developer accounts must use the normal Developer login.' })
+    }
+    if (user.role !== 'DEV') {
+      if (flow !== 'lockscreen') return res.status(403).json({ message: 'Admin and Staff accounts must use the shared lock screen.' })
+      if (!['ADMIN', 'STAFF'].includes(selectedRole) || user.role !== selectedRole) {
+        return res.status(403).json({ message: 'The selected role does not match this account.' })
+      }
+    }
 
     res.json({
       token: signToken(user),
