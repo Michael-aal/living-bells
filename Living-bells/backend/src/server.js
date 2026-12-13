@@ -674,7 +674,7 @@ app.get('/api/dev/churches', requireDevReady, async (_req, res, next) => {
 app.get('/api/dev/admins', requireDevReady, async (_req, res, next) => {
   try {
     const admins = await prisma.user.findMany({
-      where: { role: 'ADMIN' },
+      where: { role: 'ADMIN', deletedAt: null },
       orderBy: { createdAt: 'desc' },
       select: { id: true, name: true, email: true, churchId: true, isActive: true, createdAt: true, church: { select: { name: true } } },
     })
@@ -707,12 +707,22 @@ app.delete('/api/dev/admins/:id', requireDevReady, async (req, res, next) => {
   try {
     const id = Number(req.params.id)
     if (!Number.isInteger(id) || id < 1) return res.status(400).json({ message: 'Invalid administrator id' })
-    const admin = await prisma.user.findFirst({ where: { id, role: 'ADMIN' }, select: { id: true } })
+    const admin = await prisma.user.findFirst({ where: { id, role: 'ADMIN', deletedAt: null }, select: { id: true } })
     if (!admin) return res.status(404).json({ message: 'Administrator account not found' })
-    await prisma.user.delete({ where: { id } })
-    res.json({ message: 'Administrator account deleted' })
+    const replacementEmail = `deleted-admin-${id}-${Date.now()}@deleted.invalid`
+    const randomPasswordHash = await bcrypt.hash(crypto.randomBytes(48).toString('hex'), 12)
+    await prisma.user.update({
+      where: { id },
+      data: {
+        name: 'Deleted administrator',
+        email: replacementEmail,
+        passwordHash: randomPasswordHash,
+        isActive: false,
+        deletedAt: new Date(),
+      },
+    })
+    res.json({ message: 'Administrator account deleted and access permanently revoked. Historical records were retained.' })
   } catch (error) {
-    if (error?.code === 'P2003') return res.status(409).json({ message: 'This administrator has historical records that prevent permanent deletion. Deactivate the account instead.' })
     next(error)
   }
 })
@@ -780,6 +790,7 @@ app.get('/api/dev/overview', requireDevReady, async (_req, res, next) => {
 app.get('/api/dev/users', requireDevReady, async (_req, res, next) => {
   try {
     const users = await prisma.user.findMany({
+      where: { deletedAt: null },
       orderBy: { createdAt: 'asc' },
       select: {
         id: true, name: true, email: true, role: true, churchId: true, department: true,
