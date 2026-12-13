@@ -225,7 +225,7 @@ app.post('/api/auth/register', async (req, res, next) => {
       })
       if (!invitation) return res.status(403).json({ message: 'Invalid, expired or already used staff code' })
 
-      if (registrationName.length < 2 || registrationName.length > 80 || !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(registrationEmail)) {
+      if (registrationName.length < 2 || registrationName.length > 80 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(registrationEmail)) {
         return res.status(400).json({ message: 'Enter your full name and a valid email address' })
       }
     } else {
@@ -688,7 +688,7 @@ app.post('/api/dev/admins', requireDevReady, async (req, res, next) => {
     const email = String(req.body?.email || '').trim().toLowerCase()
     const password = String(req.body?.password || '')
     const churchId = Number(req.body?.churchId)
-    if (name.length < 2 || !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email) || password.length < 8 || !Number.isInteger(churchId)) {
+    if (name.length < 2 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || password.length < 8 || !Number.isInteger(churchId)) {
       return res.status(400).json({ message: 'Name, valid email, church and a password of at least 8 characters are required' })
     }
     const church = await prisma.church.findUnique({ where: { id: churchId }, select: { id: true, isActive: true } })
@@ -1509,9 +1509,10 @@ app.post('/api/admin/staff/invitations', requireAdmin, async (req, res, next) =>
   } catch (error) { next(error) }
 })
 
-app.get('/api/admin/staff/invitations', requireAdmin, async (_req, res, next) => {
+app.get('/api/admin/staff/invitations', requireAdmin, async (req, res, next) => {
   try {
     const invitations = await prisma.staffInvitation.findMany({
+      where: req.user.role === 'DEV' ? {} : { churchId: req.user.churchId },
       orderBy: { createdAt: 'desc' },
       select: { id: true, expiresAt: true, usedAt: true, createdAt: true },
     })
