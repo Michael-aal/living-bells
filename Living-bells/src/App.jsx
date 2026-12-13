@@ -917,7 +917,7 @@ function InviteStaffForm({ close, onSaved }) {
 
 function StaffCodeModal({ invitation, close }) {
   async function copyCode() {
-    try { await navigator.clipboard.writeText(invitation.code) } catch {}
+    try { await navigator.clipboard.writeText(invitation.code); return true } catch { return false }
   }
   return <Modal title="Staff code generated" close={close}>
     <p className="review-intro">Share this code with the intended staff member. They must finish registration within 10 minutes.</p>
