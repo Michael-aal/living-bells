@@ -195,12 +195,12 @@ export default function DevDashboard({ user, onLogout, theme = 'light', onToggle
   }
 
   async function deleteAdmin(admin) {
-    if (!window.confirm(`Permanently delete the administrator account for ${admin.email}? Its church and staff access will be deactivated, while all records and staff accounts are preserved.`)) return
+    if (!window.confirm(`Permanently delete the administrator account for ${admin.email}? Its church will be deactivated, all staff accounts will be retired, and historical church records will be preserved.`)) return
     setNotice('')
     setError('')
     try {
       await request(`/api/dev/admins/${admin.id}`, { method: 'DELETE' })
-      setNotice('Administrator deleted; church and staff access suspended. Records preserved.')
+      setNotice('Administrator deleted; church deactivated and staff accounts retired. Historical records preserved.')
       await load()
     } catch (err) {
       setError(err.message || 'Could not delete administrator account')
