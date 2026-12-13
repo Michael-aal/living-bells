@@ -516,7 +516,19 @@ app.post('/api/church/onboarding', authenticate, async (req, res, next) => {
       const admin = await tx.user.findFirst({ where: { id: Number(req.user.sub), role: 'ADMIN', churchId: null, isActive: true, deletedAt: null }, select: { id: true, email: true } })
       if (!admin) { const error = new Error('Church registration has already been completed or this account is unavailable.'); error.code = 'CHURCH_SETUP_CONFLICT'; throw error }
       const church = await tx.church.create({ data: { name, denomination: denomination || null, address: address || null, contactEmail: contactEmail || admin.email, phone: phone || null, isActive: true } })
-      const updatedAdmin = await tx.user.update({ where: { id: admin.id }, data: { churchId: church.id }, select: { id: true, name: true, email: true, role: true, churchId: true, isActive: true } })
+      const assigned = await tx.user.updateMany({
+        where: { id: admin.id, role: 'ADMIN', churchId: null, isActive: true, deletedAt: null },
+        data: { churchId: church.id },
+      })
+      if (assigned.count !== 1) {
+        const error = new Error('Church registration has already been completed or this account is unavailable.')
+        error.code = 'CHURCH_SETUP_CONFLICT'
+        throw error
+      }
+      const updatedAdmin = await tx.user.findUnique({
+        where: { id: admin.id },
+        select: { id: true, name: true, email: true, role: true, churchId: true, isActive: true },
+      })
       return { church, admin: updatedAdmin }
     })
     res.status(201).json({ message: 'Church registration completed.', church: result.church, user: { ...result.admin, setupRequired: false, emailVerified: true } })
