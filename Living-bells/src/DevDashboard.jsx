@@ -174,13 +174,33 @@ export default function DevDashboard({ user, onLogout, theme = 'light', onToggle
     }
   }
 
+  async function setAdminStatus(admin, isActive) {
+    const action = isActive ? 'reactivate' : 'deactivate'
+    const impact = isActive
+      ? 'This will reactivate the church and restore eligible staff sign-in.'
+      : 'This will suspend the church and block all staff sign-ins. Church records and staff accounts will be preserved.'
+    if (!window.confirm(`Are you sure you want to ${action} ${admin.email}? ${impact}`)) return
+    setNotice('')
+    setError('')
+    try {
+      const result = await request(`/api/dev/admins/${admin.id}/status`, {
+        method: 'PATCH',
+        body: JSON.stringify({ isActive }),
+      })
+      setNotice(result.message || 'Administrator status updated.')
+      await load()
+    } catch (err) {
+      setError(err.message || 'Could not update administrator status')
+    }
+  }
+
   async function deleteAdmin(admin) {
-    if (!window.confirm(`Permanently delete the administrator account for ${admin.email}?`)) return
+    if (!window.confirm(`Permanently delete the administrator account for ${admin.email}? Its church and staff access will be deactivated, while all records and staff accounts are preserved.`)) return
     setNotice('')
     setError('')
     try {
       await request(`/api/dev/admins/${admin.id}`, { method: 'DELETE' })
-      setNotice('Administrator account deleted.')
+      setNotice('Administrator deleted; church and staff access suspended. Records preserved.')
       await load()
     } catch (err) {
       setError(err.message || 'Could not delete administrator account')
@@ -426,7 +446,7 @@ export default function DevDashboard({ user, onLogout, theme = 'light', onToggle
           </form>
           {!churches.length && <div className="dev-empty">Create or approve a church workspace before assigning an administrator.</div>}
           <div className="dev-table-wrap"><table><thead><tr><th>Name</th><th>Email</th><th>Church</th><th>Status</th><th>Created</th><th>Action</th></tr></thead><tbody>
-            {directory.filter(item => item.role === 'ADMIN').map(item => <tr key={item.id}><td><strong>{item.name}</strong></td><td>{item.email}</td><td>{churches.find(church => church.id === item.churchId)?.name || 'Church workspace'}</td><td><span className={item.isActive ? 'dev-status ok' : 'dev-status off'}>{item.isActive ? 'Active' : 'Inactive'}</span></td><td>{date(item.createdAt)}</td><td><button type="button" className="dev-danger" onClick={() => deleteAdmin(item)}>Delete account</button></td></tr>)}
+            {directory.filter(item => item.role === 'ADMIN').map(item => <tr key={item.id}><td><strong>{item.name}</strong></td><td>{item.email}</td><td>{churches.find(church => church.id === item.churchId)?.name || 'Church workspace'}</td><td><span className={item.isActive ? 'dev-status ok' : 'dev-status off'}>{item.isActive ? 'Active' : 'Inactive'}</span></td><td>{date(item.createdAt)}</td><td><div className="dev-actions"><button type="button" className="dev-secondary" onClick={() => setAdminStatus(item, !item.isActive)}>{item.isActive ? 'Deactivate church' : 'Reactivate church'}</button><button type="button" className="dev-danger" onClick={() => deleteAdmin(item)}>Delete account</button></div></td></tr>)}
           </tbody></table>{!directory.some(item => item.role === 'ADMIN') && <div className="dev-empty">No administrator accounts have been created yet.</div>}</div>
           <div className="dev-panel-head"><div><span className="dev-eyebrow">Database truth</span><h2>All platform accounts</h2><p>Read-only directory of staff and developer accounts.</p></div></div>
           <div className="dev-table-wrap"><table><thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Status</th><th>Created</th></tr></thead><tbody>
