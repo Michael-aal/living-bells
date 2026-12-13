@@ -151,6 +151,7 @@ export const api = {
   updateChurchRegistrationPolicy: payload => apiRequest('/api/dev/settings/church-registration', { method: 'PATCH', body: JSON.stringify(payload) }),
   reviewChurchApplication: (id, payload) => apiRequest('/api/dev/church-applications/' + id, { method: 'PATCH', body: JSON.stringify(payload) }),
   resendChurchActivation: id => apiRequest('/api/dev/church-applications/' + id + '/resend-activation', { method: 'POST', body: JSON.stringify({}) }),
+  completeChurchOnboarding: payload => apiRequest('/api/church/onboarding', { method: 'POST', body: JSON.stringify(payload) }),
   churchProfile: () => apiRequest('/api/church/profile'),
   updateChurchProfile: payload => apiRequest('/api/church/profile', { method: 'PATCH', body: JSON.stringify(payload) }),
   supportTickets: () => apiRequest('/api/support/tickets'),
