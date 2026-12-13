@@ -1853,7 +1853,7 @@ app.get('/api/admin/staff/:staffId/reviews', requireAdmin, async (req, res, next
   try {
     const staffId = Number(req.params.staffId)
     if (!Number.isInteger(staffId)) return res.status(400).json({ message: 'Invalid staff id' })
-    const staff = await prisma.user.findFirst({ where: { id: staffId, role: 'STAFF' }, select: { id: true } })
+    const staff = await prisma.user.findFirst({ where: { id: staffId, role: 'STAFF', deletedAt: null, ...(req.user.role === 'DEV' ? {} : { churchId: req.user.churchId }) }, select: { id: true } })
     if (!staff) return res.status(404).json({ message: 'Staff member not found' })
     const reviews = await prisma.sundayReview.findMany({
       where: { staffId },
