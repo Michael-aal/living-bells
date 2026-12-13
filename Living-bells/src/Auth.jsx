@@ -49,8 +49,9 @@ export default function Auth({ onAuthenticated, onBack, initialMode = 'login', t
         const recoveryEmail = recovery.email.trim().toLowerCase()
         if (!recoveryCodeSent) {
           const result = await api.requestDevRecovery({ email: recoveryEmail, operatorKey: recoveryOperatorKey })
+          if (!result.recoveryCode) throw new Error('No active Developer account matched that email. Check the address and try again.')
           setRecoveryCodeSent(true)
-          setRecoveryCodePopup(result.recoveryCode || '')
+          setRecoveryCodePopup(result.recoveryCode)
           setNotice(result.message || 'Recovery code generated. It expires in 10 minutes and can be used once.')
           return
         }
