@@ -21,6 +21,34 @@ const RESEND_FROM_EMAIL = String(process.env.RESEND_FROM_EMAIL || '').trim()
 const APP_BASE_URL = String(process.env.APP_BASE_URL || 'https://living-bells.vercel.app').replace(/\/$/, '')
 const IS_PRODUCTION = process.env.NODE_ENV === 'production' || Boolean(process.env.RENDER_SERVICE_ID)
 
+const devRecoveryRequestWindows = new Map()
+const devRecoveryAttemptWindows = new Map()
+function allowRecoveryAction(store, key, limit, windowMs) {
+  const now = Date.now()
+  const current = store.get(key)
+  if (!current || now - current.startedAt >= windowMs) {
+    store.set(key, { startedAt: now, count: 1 })
+    return true
+  }
+  if (current.count >= limit) return false
+  current.count += 1
+  return true
+}
+
+const devRecoveryRequestWindows = new Map()
+const devRecoveryAttemptWindows = new Map()
+function allowRecoveryAction(store, key, limit, windowMs) {
+  const now = Date.now()
+  const current = store.get(key)
+  if (!current || now - current.startedAt >= windowMs) {
+    store.set(key, { startedAt: now, count: 1 })
+    return true
+  }
+  if (current.count >= limit) return false
+  current.count += 1
+  return true
+}
+
 function escapeEmailHtml(value) {
   return String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char])
 }
@@ -312,28 +340,15 @@ app.post('/api/auth/login', async (req, res, next) => {
     const user = await prisma.user.findUnique({ where: { email } })
     if (!user) return res.status(401).json({ message: 'Invalid email or password' })
     if (!user.isActive) return res.status(401).json({ message: 'This account is inactive. Contact your administrator.' })
+    const adminNeedsChurchSetup = user.role === 'ADMIN' && !user.churchId
+    if (user.role !== 'DEV' && !user.churchId && !adminNeedsChurchSetup) return res.status(403).json({ message: 'This account is not assigned to a church. Contact support.' })
     if (user.role !== 'DEV' && user.churchId) {
       const church = await prisma.church.findUnique({ where: { id: user.churchId }, select: { isActive: true } })
       if (!church || !church.isActive) return res.status(403).json({ message: 'This church is currently inactive. Staff access will return when the church administrator is reactivated.' })
     }
-    if (user.role === 'STAFF' && !user.churchId) return res.status(403).json({ message: 'This account is not assigned to a church. Contact support.' })
 
-    // A Developer's initial credential is the server-side DEV_ADMIN_PASSWORD.
-    // Other accounts, and Developers after their initial password change, use bcrypt.
-    if (user.role !== 'DEV' || !user.mustChangePassword) {
-      if (!(await bcrypt.compare(password, user.passwordHash))) {
-        return res.status(401).json({ message: 'Invalid email or password' })
-      }
-    }
-
-    const flow = String(req.body?.flow || '')
-    const selectedRole = String(req.body?.role || '').toUpperCase()
-    if (flow !== 'lockscreen') {
-      return res.status(403).json({ message: 'All accounts must use the shared lock screen.' })
-    }
-    if (user.role !== selectedRole || !['ADMIN', 'STAFF', 'DEV'].includes(selectedRole)) {
-      return res.status(403).json({ message: 'The selected role does not match this account.' })
-    }
+    // The configured Render credential is valid only during first-time setup.
+    // Once setup is complete, the database password hash is the sole source of truth.
     if (user.role === 'DEV') {
       const configuredEmail = String(process.env.DEV_ADMIN_EMAIL || '').trim().toLowerCase()
       const configuredPassword = String(process.env.DEV_ADMIN_PASSWORD || '')
@@ -348,8 +363,18 @@ app.post('/api/auth/login', async (req, res, next) => {
       } else if (!(await bcrypt.compare(password, user.passwordHash))) {
         return res.status(401).json({ message: 'Invalid email or password' })
       }
+    } else if (!(await bcrypt.compare(password, user.passwordHash))) {
+      return res.status(401).json({ message: 'Invalid email or password' })
     }
 
+    const flow = String(req.body?.flow || '')
+    const selectedRole = String(req.body?.role || '').toUpperCase()
+    if (flow !== 'lockscreen') {
+      return res.status(403).json({ message: 'All accounts must use the shared lock screen.' })
+    }
+    if (user.role !== selectedRole || !['ADMIN', 'STAFF', 'DEV'].includes(selectedRole)) {
+      return res.status(403).json({ message: 'The selected role does not match this account.' })
+    }
     res.json({
       token: signToken(user),
       user: {
@@ -367,6 +392,184 @@ app.post('/api/auth/login', async (req, res, next) => {
       },
     })
   } catch (error) {
+    next(error)
+  }
+})
+
+app.post('/api/auth/dev-recovery/request', async (req, res, next) => {
+  try {
+    const email = String(req.body?.email || '').trim().toLowerCase()
+    const operatorKey = String(req.body?.operatorKey || '')
+    const configuredKey = String(process.env.DEV_RECOVERY_OPERATOR_KEY || '')
+    const suppliedKeyBuffer = Buffer.from(operatorKey)
+    const configuredKeyBuffer = Buffer.from(configuredKey)
+    const operatorAuthorized = Boolean(configuredKey && suppliedKeyBuffer.length === configuredKeyBuffer.length && crypto.timingSafeEqual(suppliedKeyBuffer, configuredKeyBuffer))
+    if (!operatorAuthorized) return res.status(403).json({ message: 'Developer recovery is not authorized on this server. Contact the system operator.' })
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      return res.status(400).json({ message: 'Enter a valid developer email address.' })
+    }
+
+    const rateKey = `${req.ip || 'unknown'}:${email}`
+    if (!allowRecoveryAction(devRecoveryRequestWindows, rateKey, 3, 15 * 60 * 1000)) {
+      return res.status(429).json({ message: 'Too many recovery requests. Please wait 15 minutes before trying again.' })
+    }
+    const user = await prisma.user.findUnique({ where: { email }, select: { id: true, email: true, role: true, isActive: true } })
+    // Keep the response identical for unknown, inactive and non-developer accounts.
+    if (user?.role === 'DEV' && user.isActive) {
+      const code = String(crypto.randomInt(0, 1000000)).padStart(6, '0')
+      const codeHash = crypto.createHash('sha256').update(`${user.id}:${code}`).digest('hex')
+      const expiresAt = new Date(Date.now() + 10 * 60 * 1000)
+      await prisma.user.update({
+        where: { id: user.id },
+        data: { resetTokenHash: codeHash, resetTokenExpiresAt: expiresAt },
+      })
+      res.json({ message: 'Recovery code generated. It expires in 10 minutes and can be used once.', recoveryCode: code })
+    }
+    if (!res.headersSent) res.json({ message: 'If the Developer account exists, a recovery code was generated.' })
+  } catch (error) { next(error) }
+})
+
+app.post('/api/auth/dev-recovery/confirm', async (req, res, next) => {
+  try {
+    const email = String(req.body?.email || '').trim().toLowerCase()
+    const code = String(req.body?.code || '').trim()
+    const newPassword = String(req.body?.newPassword || '')
+    if (!email || !/^\d{6}$/.test(code) || newPassword.length < 10) {
+      return res.status(400).json({ message: 'Enter the six-digit code and a new password of at least 10 characters.' })
+    }
+
+    const user = await prisma.user.findUnique({ where: { email } })
+    if (!user || user.role !== 'DEV' || !user.isActive || !user.resetTokenHash || !user.resetTokenExpiresAt || user.resetTokenExpiresAt <= new Date()) {
+      return res.status(403).json({ message: 'The recovery code is invalid or expired. Request a new code.' })
+    }
+    const attemptKey = `${req.ip || 'unknown'}:${user.id}`
+    if (!allowRecoveryAction(devRecoveryAttemptWindows, attemptKey, 5, 10 * 60 * 1000)) {
+      return res.status(429).json({ message: 'Too many incorrect recovery attempts. Request a new code later.' })
+    }
+    const suppliedHash = crypto.createHash('sha256').update(`${user.id}:${code}`).digest()
+    const storedHash = Buffer.from(user.resetTokenHash, 'hex')
+    if (storedHash.length !== suppliedHash.length || !crypto.timingSafeEqual(storedHash, suppliedHash)) {
+      return res.status(403).json({ message: 'The recovery code is invalid or expired. Request a new code.' })
+    }
+
+    const passwordHash = await bcrypt.hash(newPassword, 12)
+    const updated = await prisma.$transaction(async tx => {
+      const consumed = await tx.user.updateMany({
+        where: { id: user.id, role: 'DEV', resetTokenHash: user.resetTokenHash, resetTokenExpiresAt: { gt: new Date() } },
+        data: { resetTokenHash: null, resetTokenExpiresAt: null },
+      })
+      if (consumed.count !== 1) {
+        const error = new Error('The recovery code is invalid or expired. Request a new code.')
+        error.code = 'DEV_RECOVERY_UNAVAILABLE'
+        throw error
+      }
+      return tx.user.update({
+        where: { id: user.id },
+        data: {
+          passwordHash,
+          mustChangePassword: false,
+          devRecoveryKeyEncrypted: null,
+          devRecoveryKeyNonce: null,
+          devRecoveryKeyCreatedAt: null,
+        },
+      })
+    })
+    res.json({
+      message: 'Developer password reset successfully.',
+      token: signToken(updated),
+      user: { id: updated.id, name: updated.name, email: updated.email, role: updated.role, emailVerified: true, mustChangePassword: false },
+    })
+  } catch (error) {
+    if (error?.code === 'DEV_RECOVERY_UNAVAILABLE') return res.status(403).json({ message: error.message })
+    next(error)
+  }
+})
+
+app.post('/api/auth/dev-recovery/request', async (req, res, next) => {
+  try {
+    const email = String(req.body?.email || '').trim().toLowerCase()
+    const operatorKey = String(req.body?.operatorKey || '')
+    const configuredKey = String(process.env.DEV_RECOVERY_OPERATOR_KEY || '')
+    const suppliedKeyBuffer = Buffer.from(operatorKey)
+    const configuredKeyBuffer = Buffer.from(configuredKey)
+    const operatorAuthorized = Boolean(configuredKey && suppliedKeyBuffer.length === configuredKeyBuffer.length && crypto.timingSafeEqual(suppliedKeyBuffer, configuredKeyBuffer))
+    if (!operatorAuthorized) return res.status(403).json({ message: 'Developer recovery is not authorized on this server. Contact the system operator.' })
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      return res.status(400).json({ message: 'Enter a valid developer email address.' })
+    }
+
+    const rateKey = `${req.ip || 'unknown'}:${email}`
+    if (!allowRecoveryAction(devRecoveryRequestWindows, rateKey, 3, 15 * 60 * 1000)) {
+      return res.status(429).json({ message: 'Too many recovery requests. Please wait 15 minutes before trying again.' })
+    }
+    const user = await prisma.user.findUnique({ where: { email }, select: { id: true, email: true, role: true, isActive: true } })
+    // Keep the response identical for unknown, inactive and non-developer accounts.
+    if (user?.role === 'DEV' && user.isActive) {
+      const code = String(crypto.randomInt(0, 1000000)).padStart(6, '0')
+      const codeHash = crypto.createHash('sha256').update(`${user.id}:${code}`).digest('hex')
+      const expiresAt = new Date(Date.now() + 10 * 60 * 1000)
+      await prisma.user.update({
+        where: { id: user.id },
+        data: { resetTokenHash: codeHash, resetTokenExpiresAt: expiresAt },
+      })
+      res.json({ message: 'Recovery code generated. It expires in 10 minutes and can be used once.', recoveryCode: code })
+    }
+    if (!res.headersSent) res.json({ message: 'If the Developer account exists, a recovery code was generated.' })
+  } catch (error) { next(error) }
+})
+
+app.post('/api/auth/dev-recovery/confirm', async (req, res, next) => {
+  try {
+    const email = String(req.body?.email || '').trim().toLowerCase()
+    const code = String(req.body?.code || '').trim()
+    const newPassword = String(req.body?.newPassword || '')
+    if (!email || !/^\d{6}$/.test(code) || newPassword.length < 10) {
+      return res.status(400).json({ message: 'Enter the six-digit code and a new password of at least 10 characters.' })
+    }
+
+    const user = await prisma.user.findUnique({ where: { email } })
+    if (!user || user.role !== 'DEV' || !user.isActive || !user.resetTokenHash || !user.resetTokenExpiresAt || user.resetTokenExpiresAt <= new Date()) {
+      return res.status(403).json({ message: 'The recovery code is invalid or expired. Request a new code.' })
+    }
+    const attemptKey = `${req.ip || 'unknown'}:${user.id}`
+    if (!allowRecoveryAction(devRecoveryAttemptWindows, attemptKey, 5, 10 * 60 * 1000)) {
+      return res.status(429).json({ message: 'Too many incorrect recovery attempts. Request a new code later.' })
+    }
+    const suppliedHash = crypto.createHash('sha256').update(`${user.id}:${code}`).digest()
+    const storedHash = Buffer.from(user.resetTokenHash, 'hex')
+    if (storedHash.length !== suppliedHash.length || !crypto.timingSafeEqual(storedHash, suppliedHash)) {
+      return res.status(403).json({ message: 'The recovery code is invalid or expired. Request a new code.' })
+    }
+
+    const passwordHash = await bcrypt.hash(newPassword, 12)
+    const updated = await prisma.$transaction(async tx => {
+      const consumed = await tx.user.updateMany({
+        where: { id: user.id, role: 'DEV', resetTokenHash: user.resetTokenHash, resetTokenExpiresAt: { gt: new Date() } },
+        data: { resetTokenHash: null, resetTokenExpiresAt: null },
+      })
+      if (consumed.count !== 1) {
+        const error = new Error('The recovery code is invalid or expired. Request a new code.')
+        error.code = 'DEV_RECOVERY_UNAVAILABLE'
+        throw error
+      }
+      return tx.user.update({
+        where: { id: user.id },
+        data: {
+          passwordHash,
+          mustChangePassword: false,
+          devRecoveryKeyEncrypted: null,
+          devRecoveryKeyNonce: null,
+          devRecoveryKeyCreatedAt: null,
+        },
+      })
+    })
+    res.json({
+      message: 'Developer password reset successfully.',
+      token: signToken(updated),
+      user: { id: updated.id, name: updated.name, email: updated.email, role: updated.role, emailVerified: true, mustChangePassword: false },
+    })
+  } catch (error) {
+    if (error?.code === 'DEV_RECOVERY_UNAVAILABLE') return res.status(403).json({ message: error.message })
     next(error)
   }
 })
@@ -2003,11 +2206,10 @@ async function ensureDevAdmin() {
   if (existing) {
     if (existing.role !== 'DEV') {
       console.warn(`DEV_ADMIN_EMAIL is already used by a non-developer account: ${email}`)
-    } else if (process.env.DEV_ADMIN_REARM_SETUP === 'true') {
-      if (password.length < 8) throw new Error('DEV_ADMIN_PASSWORD must be at least 8 characters')
-      const passwordHash = await bcrypt.hash(password, 12)
-      await prisma.user.update({ where: { id: existing.id }, data: { passwordHash, mustChangePassword: true, isActive: true } })
-      console.log(`Developer first-login setup re-armed: ${email}`)
+    } else if (process.env.DEV_REARM_SETUP === 'true') {
+      // Never overwrite a persisted Developer password during startup. This legacy
+      // flag caused password resets on every restart while it remained enabled.
+      console.warn('DEV_REARM_SETUP is ignored; use the explicit Developer recovery flow instead.')
     }
     return
   }
