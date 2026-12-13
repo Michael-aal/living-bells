@@ -12,6 +12,8 @@ export default function Auth({ onAuthenticated, onBack, initialMode = 'login', t
   const [form, setForm] = useState({ name: '', email: '', password: '', confirmPassword: '', role: 'STAFF', inviteCode: '', department: '' })
   const [recovery, setRecovery] = useState({ email: '', code: '', password: '', confirmPassword: '' })
   const [recoveryCodeSent, setRecoveryCodeSent] = useState(false)
+  const [recoveryOperatorKey, setRecoveryOperatorKey] = useState('')
+  const [recoveryCodePopup, setRecoveryCodePopup] = useState('')
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
   const [invitation, setInvitation] = useState(null)
@@ -46,9 +48,10 @@ export default function Auth({ onAuthenticated, onBack, initialMode = 'login', t
       if (mode === 'recovery') {
         const recoveryEmail = recovery.email.trim().toLowerCase()
         if (!recoveryCodeSent) {
-          const result = await api.requestDevRecovery({ email: recoveryEmail })
+          const result = await api.requestDevRecovery({ email: recoveryEmail, operatorKey: recoveryOperatorKey })
           setRecoveryCodeSent(true)
-          setNotice(result.message || 'If the Developer account exists and email delivery is configured, a recovery code has been sent.')
+          setRecoveryCodePopup(result.recoveryCode || '')
+          setNotice(result.message || 'Recovery code generated. It expires in 10 minutes and can be used once.')
           return
         }
         if (recovery.password !== recovery.confirmPassword) throw new Error('Passwords do not match')
@@ -172,13 +175,24 @@ export default function Auth({ onAuthenticated, onBack, initialMode = 'login', t
 
         {isRecovery && <>
           <label>Developer email<input type="email" value={recovery.email} onChange={e => setRecovery(current => ({ ...current, email: e.target.value }))} autoComplete="email" required readOnly={recoveryCodeSent} /></label>
+          {!recoveryCodeSent && <label>Recovery operator key<input type="password" value={recoveryOperatorKey} onChange={e => setRecoveryOperatorKey(e.target.value)} autoComplete="off" required /></label>}
+                    {recoveryCodePopup && <div className="auth-recovery-code-popup" role="dialog" aria-modal="true" aria-label="Developer recovery code">
+            <strong>Developer recovery code</strong>
+            <p>Copy this code now. It expires in 10 minutes and works once.</p>
+            <code>{recoveryCodePopup}</code>
+            <button type="button" className="primary auth-submit" onClick={async () => {
+              try { await navigator.clipboard.writeText(recoveryCodePopup); setNotice('Recovery code copied.'); }
+              catch { setNotice('Copy was blocked by the browser. Select and copy the code above.'); }
+            }}>Copy recovery code</button>
+            <button type="button" className="secondary wide" onClick={() => setRecoveryCodePopup('')}>I have copied it</button>
+          </div>}
           {recoveryCodeSent && <>
-            <label>Email verification code<input type="text" inputMode="numeric" pattern="[0-9]{6}" maxLength="6" value={recovery.code} onChange={e => setRecovery(current => ({ ...current, code: e.target.value.replace(/\D/g, '').slice(0, 6) }))} autoComplete="one-time-code" placeholder="6-digit code" required /></label>
+            <label>Recovery code<input type="text" inputMode="numeric" pattern="[0-9]{6}" maxLength="6" value={recovery.code} onChange={e => setRecovery(current => ({ ...current, code: e.target.value.replace(/\D/g, '').slice(0, 6) }))} autoComplete="one-time-code" placeholder="6-digit code" required /></label>
             <label>New password<input type="password" minLength="10" value={recovery.password} onChange={e => setRecovery(current => ({ ...current, password: e.target.value }))} autoComplete="new-password" required /></label>
             <label>Confirm new password<input type="password" minLength="10" value={recovery.confirmPassword} onChange={e => setRecovery(current => ({ ...current, confirmPassword: e.target.value }))} autoComplete="new-password" required /></label>
           </>}
           <button className="primary auth-submit" disabled={loading}>{loading ? 'Please wait…' : recoveryCodeSent ? 'Verify code and reset password' : 'Send recovery code'}</button>
-          {recoveryCodeSent && <button type="button" className="secondary wide" disabled={loading} onClick={() => { setRecoveryCodeSent(false); setRecovery(current => ({ ...current, code: '', password: '', confirmPassword: '' })); setNotice('') }}>Use a different email / request another code</button>}
+          {recoveryCodeSent && <button type="button" className="secondary wide" disabled={loading} onClick={() => { setRecoveryCodeSent(false); setRecoveryCodePopup(''); setRecoveryOperatorKey(''); setRecovery(current => ({ ...current, code: '', password: '', confirmPassword: '' })); setNotice('') }}>Use a different email / request another code</button>}
         </>}
         {mode === 'register' && <label>Account type<select value={form.role} onChange={e => { update('role', e.target.value); setInvitation(null); setError('') }}><option value="STAFF">Staff</option></select></label>}
 
