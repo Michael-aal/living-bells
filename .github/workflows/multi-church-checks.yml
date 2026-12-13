@@ -80,6 +80,10 @@ jobs:
         run: npx prisma db execute --schema=prisma/schema.prisma --file=prisma/migrations/20261018120000_platform_church_registration_setting/migration.sql
       - name: Apply church profile branding migration in the disposable database
         run: npx prisma db execute --schema=prisma/schema.prisma --file=prisma/migrations/20261018133000_add_church_profile_branding/migration.sql
+      - name: Apply staff invitation self-registration migration
+        run: npx prisma db execute --schema=prisma/schema.prisma --file=prisma/migrations/20261213190000_staff_invitation_self_registration/migration.sql
+      - name: Apply administrator account retirement migration
+        run: npx prisma db execute --schema=prisma/schema.prisma --file=prisma/migrations/20261213191000_admin_account_retirement/migration.sql
       - run: npx prisma generate
       - run: node scripts/tenant-isolation-smoke.js
 

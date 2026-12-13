@@ -754,6 +754,31 @@ function subtitle(p) { return ({ dashboard: 'A clear view of what is happening a
 
 
 function SettingsPage({ user, churchProfile, onEditProfile, onEditChurch, onLogout }) {
+  const [passwordForm, setPasswordForm] = useState({ currentPassword: '', newPassword: '', confirmPassword: '' })
+  const [passwordSaving, setPasswordSaving] = useState(false)
+  const [passwordNotice, setPasswordNotice] = useState('')
+  const [passwordError, setPasswordError] = useState('')
+
+  async function changePassword(event) {
+    event.preventDefault()
+    setPasswordNotice('')
+    setPasswordError('')
+    if (passwordForm.newPassword !== passwordForm.confirmPassword) {
+      setPasswordError('The new passwords do not match.')
+      return
+    }
+    setPasswordSaving(true)
+    try {
+      const result = await api.changeAccountPassword({ currentPassword: passwordForm.currentPassword, newPassword: passwordForm.newPassword })
+      setPasswordNotice(result.message || 'Password changed successfully.')
+      setPasswordForm({ currentPassword: '', newPassword: '', confirmPassword: '' })
+    } catch (error) {
+      setPasswordError(error.message || 'Could not change password.')
+    } finally {
+      setPasswordSaving(false)
+    }
+  }
+
   return <div className="settings-layout">
     {user.role === 'ADMIN' && <section className="card full church-settings-card">
       <div className="card-head"><div><span className="eyebrow">Church identity</span><h2>{churchProfile?.name || 'Church profile'}</h2><p className="card-subtitle">Your church name and logo appear across your workspace. Living Bells remains the platform brand.</p></div></div>
@@ -779,6 +804,16 @@ function SettingsPage({ user, churchProfile, onEditProfile, onEditChurch, onLogo
         <button type="button" className="secondary" onClick={onEditProfile}>Edit profile</button>
         <button type="button" className="primary" onClick={onLogout}>Log out</button>
       </div>
+      <form className="settings-password-form" onSubmit={changePassword}>
+        <h3>Change password</h3>
+        <p className="card-subtitle">Update the password you use to sign in to your account.</p>
+        {passwordNotice && <div className="auth-notice" role="status">{passwordNotice}</div>}
+        {passwordError && <div className="auth-error" role="alert">{passwordError}</div>}
+        <label>Current password<input type="password" autoComplete="current-password" value={passwordForm.currentPassword} onChange={e => setPasswordForm({ ...passwordForm, currentPassword: e.target.value })} required /></label>
+        <label>New password<input type="password" minLength="8" autoComplete="new-password" value={passwordForm.newPassword} onChange={e => setPasswordForm({ ...passwordForm, newPassword: e.target.value })} required /></label>
+        <label>Confirm new password<input type="password" minLength="8" autoComplete="new-password" value={passwordForm.confirmPassword} onChange={e => setPasswordForm({ ...passwordForm, confirmPassword: e.target.value })} required /></label>
+        <button type="submit" className="primary" disabled={passwordSaving}>{passwordSaving ? 'Saving…' : 'Update password'}</button>
+      </form>
     </section>
   </div>
 }
@@ -828,7 +863,7 @@ function StaffPage({ staff, invitations = [], staffCount = { active: 0, pending:
 
     <section className="card full">
       <div className="card-head"><div><span className="eyebrow">Onboarding</span><h2>Staff invitations</h2><p className="card-subtitle">Admin creates the invitation; the staff member uses the code to set their own password.</p></div></div>
-      <div className="table-wrap"><table><thead><tr><th>Name</th><th>Email</th><th>Department</th><th>Position</th><th>Status</th><th>Expires</th></tr></thead><tbody>{invitations.map(item => <tr key={item.id}><td><b>{item.name}</b></td><td>{item.email}</td><td>{item.department}</td><td>{item.position || '—'}</td><td><span className="pill">{item.status || 'Unused'}</span></td><td>{formatDate(item.expiresAt)}</td></tr>)}</tbody></table>{!invitations.length && <p>No staff invitations created yet.</p>}</div>
+      <div className="table-wrap"><table><thead><tr><th>Invitation</th><th>Status</th><th>Created</th><th>Expires</th></tr></thead><tbody>{invitations.map(item => <tr key={item.id}><td><b>Staff registration #{item.id}</b></td><td><span className="pill">{item.status || 'Unused'}</span></td><td>{formatDate(item.createdAt)}</td><td>{formatDate(item.expiresAt)}</td></tr>)}</tbody></table>{!invitations.length && <p>No staff invitations created yet.</p>}</div>
     </section>
 
     {selectedStaff && <section className="card full">
@@ -856,34 +891,38 @@ function StaffPage({ staff, invitations = [], staffCount = { active: 0, pending:
 }
 
 function InviteStaffForm({ close, onSaved }) {
-  const [form, setForm] = useState({ name: '', email: '', department: 'Secretary', position: '' })
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
-  const set = (key, value) => setForm(current => ({ ...current, [key]: value }))
 
   async function submit() {
     if (saving) return
     setSaving(true); setError('')
-    try { const result = await api.createStaffInvitation(form); await onSaved(result.invitation) }
-    catch (e) { setError(e.message || 'Could not create staff invitation') }
-    finally { setSaving(false) }
+    try {
+      const result = await api.createStaffInvitation({})
+      await onSaved(result.invitation)
+    } catch (e) {
+      setError(e.message || 'Could not create staff invitation')
+    } finally {
+      setSaving(false)
+    }
   }
 
-  return <Modal title="Invite staff" close={close}>
-    <p className="review-intro">Create a one-time invitation. The staff member will use the code to set their own password.</p>
+  return <Modal title="Generate staff code" close={close}>
+    <p className="review-intro">Generate a one-time registration code. Give it to the staff member so they can enter their own name, email and password.</p>
     {error && <div className="auth-error">{error}</div>}
-    <label>Full name<input value={form.name} onChange={e => set('name', e.target.value)} required /></label>
-    <label>Email<input type="email" value={form.email} onChange={e => set('email', e.target.value)} required /></label>
-    <label>Department<select value={form.department} onChange={e => set('department', e.target.value)}>{['Media', 'Technical', 'Security', 'Secretary', 'Others'].map(item => <option key={item}>{item}</option>)}</select></label>
-    <label>Position<input value={form.position} onChange={e => set('position', e.target.value)} placeholder="e.g. Media Coordinator" required /></label>
-    <button className="primary wide" disabled={saving || form.name.trim().length < 2 || !form.email.includes('@') || form.position.trim().length < 2} onClick={submit}>{saving ? 'Creating…' : 'Create invitation'}</button>
+    <div className="staff-code-box"><span className="eyebrow">Code validity</span><strong>10 minutes</strong><small>The code expires automatically and can only be used once.</small></div>
+    <button className="primary wide" disabled={saving} onClick={submit}>{saving ? 'Generating…' : 'Generate invitation code'}</button>
   </Modal>
 }
 
 function StaffCodeModal({ invitation, close }) {
-  return <Modal title="Invitation created" close={close}>
-    <p className="review-intro">Give this code to <b>{invitation.name}</b>. They will use it to load their assigned details and create their password.</p>
-    <div className="staff-code-box"><span className="eyebrow">One-time code</span><strong>{invitation.code}</strong><small>{invitation.department} · {invitation.position} · Expires {formatDate(invitation.expiresAt)}</small></div>
+  async function copyCode() {
+    try { await navigator.clipboard.writeText(invitation.code); return true } catch { return false }
+  }
+  return <Modal title="Staff code generated" close={close}>
+    <p className="review-intro">Share this code with the intended staff member. They must finish registration within 10 minutes.</p>
+    <div className="staff-code-box"><span className="eyebrow">One-time registration code</span><strong>{invitation.code}</strong><small>Expires {new Date(invitation.expiresAt).toLocaleString('en-NG')} · Valid for 10 minutes</small></div>
+    <button className="secondary wide" onClick={copyCode}>Copy code</button>
     <button className="primary wide" onClick={close}>Done</button>
   </Modal>
 }

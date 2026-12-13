@@ -155,6 +155,7 @@ model User {
   position             String?
   isActive             Boolean   @default(true)
   mustChangePassword    Boolean   @default(false)
+  deletedAt             DateTime?
   devRecoveryKeyEncrypted String?
   devRecoveryKeyNonce     String?
   devRecoveryKeyCreatedAt DateTime?
@@ -447,10 +448,10 @@ model ConfigOption {
 model StaffInvitation {
   churchId Int
   id          Int       @id @default(autoincrement())
-  name        String
-  email       String
-  department  String
-  position    String
+  name        String?
+  email       String?
+  department  String?
+  position    String?
   codeHash    String    @unique
   invitedById Int
   expiresAt   DateTime

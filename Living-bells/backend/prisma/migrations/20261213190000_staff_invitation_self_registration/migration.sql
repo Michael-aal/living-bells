@@ -1,0 +1,5 @@
+ALTER TABLE "StaffInvitation"
+  ALTER COLUMN "name" DROP NOT NULL,
+  ALTER COLUMN "email" DROP NOT NULL,
+  ALTER COLUMN "department" DROP NOT NULL,
+  ALTER COLUMN "position" DROP NOT NULL;

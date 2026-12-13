@@ -40,6 +40,9 @@ export default function DevDashboard({ user, onLogout, theme = 'light', onToggle
   const [invitations, setInvitations] = useState([])
   const [developers, setDevelopers] = useState([])
   const [directory, setDirectory] = useState([])
+  const [churches, setChurches] = useState([])
+  const [adminForm, setAdminForm] = useState({ name: '', email: '', password: '', churchId: '' })
+  const [adminSaving, setAdminSaving] = useState(false)
   const [loading, setLoading] = useState(true)
   const [notice, setNotice] = useState('')
   const [error, setError] = useState('')
@@ -69,7 +72,7 @@ export default function DevDashboard({ user, onLogout, theme = 'light', onToggle
       setError('')
     }
     try {
-      const [overviewData, directoryData, invitationData, developerData, notificationData, applicationData, ticketData, registrationPolicyData] = await Promise.all([
+      const [overviewData, directoryData, invitationData, developerData, notificationData, applicationData, ticketData, registrationPolicyData, churchData] = await Promise.all([
         api.devOverview(),
         request('/api/dev/users'),
         request('/api/admin/staff/invitations'),
@@ -78,9 +81,11 @@ export default function DevDashboard({ user, onLogout, theme = 'light', onToggle
         api.churchApplications(),
         api.supportTickets(),
         api.churchRegistrationPolicy(),
+        request('/api/dev/churches'),
       ])
       setOverview({ ...overviewData, users: directoryData?.counts || overviewData?.users || {} })
       setDirectory(directoryData?.users || [])
+      setChurches(churchData || [])
       setInvitations(invitationData || [])
       setDevelopers(developerData || [])
       setNotifications(notificationData || [])
@@ -149,6 +154,36 @@ export default function DevDashboard({ user, onLogout, theme = 'light', onToggle
       setError(err.message || 'Could not create developer account')
     } finally {
       setDevSaving(false)
+    }
+  }
+
+  async function addAdmin(event) {
+    event.preventDefault()
+    setNotice('')
+    setError('')
+    setAdminSaving(true)
+    try {
+      await request('/api/dev/admins', { method: 'POST', body: JSON.stringify(adminForm) })
+      setAdminForm({ name: '', email: '', password: '', churchId: '' })
+      setNotice('Administrator account created successfully.')
+      await load()
+    } catch (err) {
+      setError(err.message || 'Could not create administrator account')
+    } finally {
+      setAdminSaving(false)
+    }
+  }
+
+  async function deleteAdmin(admin) {
+    if (!window.confirm(`Permanently delete the administrator account for ${admin.email}?`)) return
+    setNotice('')
+    setError('')
+    try {
+      await request(`/api/dev/admins/${admin.id}`, { method: 'DELETE' })
+      setNotice('Administrator account deleted.')
+      await load()
+    } catch (err) {
+      setError(err.message || 'Could not delete administrator account')
     }
   }
 
@@ -381,19 +416,28 @@ export default function DevDashboard({ user, onLogout, theme = 'light', onToggle
         </section>}
 
         {tab === 'users' && <section className="dev-panel">
-          <div className="dev-panel-head"><div><span className="dev-eyebrow">Database truth</span><h2>All platform accounts</h2><p>Every account below is read directly from the User table. No placeholder counts.</p></div><span className="dev-live">Database source</span></div>
-          <div className="dev-account-summary">
-            {['ADMIN', 'STAFF', 'DEV'].map(role => <div key={role}><span>{role === 'ADMIN' ? 'Administrators' : role === 'STAFF' ? 'Staff' : 'Developers'}</span><strong>{directory.filter(item => item.role === role).length}</strong></div>)}
-          </div>
-          <div className="dev-table-wrap"><table><thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Department</th><th>Position</th><th>Status</th><th>Created</th></tr></thead><tbody>
-            {directory.map(item => <tr key={item.id}><td><strong>{item.name}</strong></td><td>{item.email}</td><td><span className="dev-status">{item.role}</span></td><td>{item.department || '—'}</td><td>{item.position || '—'}</td><td><span className={item.isActive ? 'dev-status ok' : 'dev-status off'}>{item.isActive ? 'Active' : 'Inactive'}</span></td><td>{date(item.createdAt)}</td></tr>)}
-          </tbody></table>{!directory.length && <div className="dev-empty">The database returned no user accounts.</div>}</div>
+          <div className="dev-panel-head"><div><span className="dev-eyebrow">Account authority</span><h2>Administrator accounts</h2><p>Only the Developer can create or permanently delete church administrator accounts.</p></div><span className="dev-live">Developer only</span></div>
+          <form className="dev-form" onSubmit={addAdmin}>
+            <label>Administrator name<input value={adminForm.name} onChange={e => setAdminForm({ ...adminForm, name: e.target.value })} minLength="2" required /></label>
+            <label>Administrator email<input type="email" value={adminForm.email} onChange={e => setAdminForm({ ...adminForm, email: e.target.value })} required /></label>
+            <label>Initial password<input type="password" minLength="8" value={adminForm.password} onChange={e => setAdminForm({ ...adminForm, password: e.target.value })} required /></label>
+            <label>Church workspace<select value={adminForm.churchId} onChange={e => setAdminForm({ ...adminForm, churchId: e.target.value })} required><option value="">Select a church</option>{churches.map(church => <option key={church.id} value={church.id}>{church.name}</option>)}</select></label>
+            <button className="dev-primary" disabled={adminSaving || !churches.length}>{adminSaving ? 'Creating…' : 'Create administrator account'}</button>
+          </form>
+          {!churches.length && <div className="dev-empty">Create or approve a church workspace before assigning an administrator.</div>}
+          <div className="dev-table-wrap"><table><thead><tr><th>Name</th><th>Email</th><th>Church</th><th>Status</th><th>Created</th><th>Action</th></tr></thead><tbody>
+            {directory.filter(item => item.role === 'ADMIN').map(item => <tr key={item.id}><td><strong>{item.name}</strong></td><td>{item.email}</td><td>{churches.find(church => church.id === item.churchId)?.name || 'Church workspace'}</td><td><span className={item.isActive ? 'dev-status ok' : 'dev-status off'}>{item.isActive ? 'Active' : 'Inactive'}</span></td><td>{date(item.createdAt)}</td><td><button type="button" className="dev-danger" onClick={() => deleteAdmin(item)}>Delete account</button></td></tr>)}
+          </tbody></table>{!directory.some(item => item.role === 'ADMIN') && <div className="dev-empty">No administrator accounts have been created yet.</div>}</div>
+          <div className="dev-panel-head"><div><span className="dev-eyebrow">Database truth</span><h2>All platform accounts</h2><p>Read-only directory of staff and developer accounts.</p></div></div>
+          <div className="dev-table-wrap"><table><thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Status</th><th>Created</th></tr></thead><tbody>
+            {directory.filter(item => item.role !== 'ADMIN').map(item => <tr key={item.id}><td><strong>{item.name}</strong></td><td>{item.email}</td><td><span className="dev-status">{item.role}</span></td><td><span className={item.isActive ? 'dev-status ok' : 'dev-status off'}>{item.isActive ? 'Active' : 'Inactive'}</span></td><td>{date(item.createdAt)}</td></tr>)}
+          </tbody></table></div>
         </section>}
 
         {tab === 'invitations' && <section className="dev-panel">
           <div className="dev-panel-head"><div><span className="dev-eyebrow">Onboarding</span><h2>Staff invitations</h2><p>Invitation state is read directly from the backend.</p></div></div>
-          <div className="dev-table-wrap"><table><thead><tr><th>Name</th><th>Email</th><th>Department</th><th>Position</th><th>Status</th><th>Expires</th></tr></thead><tbody>
-            {invitations.map(item => <tr key={item.id}><td><strong>{item.name}</strong></td><td>{item.email}</td><td>{item.department}</td><td>{item.position || '—'}</td><td><span className="dev-status">{item.status || 'Unused'}</span></td><td>{date(item.expiresAt)}</td></tr>)}
+          <div className="dev-table-wrap"><table><thead><tr><th>Invitation</th><th>Status</th><th>Generated</th><th>Expires</th></tr></thead><tbody>
+            {invitations.map(item => <tr key={item.id}><td><strong>Staff code #{item.id}</strong></td><td><span className="dev-status">{item.status || 'Unused'}</span></td><td>{date(item.createdAt)}</td><td>{date(item.expiresAt)}</td></tr>)}
           </tbody></table>{!invitations.length && <div className="dev-empty">No invitations found.</div>}</div>
         </section>}
 
