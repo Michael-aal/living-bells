@@ -281,7 +281,7 @@ function App() {
     : <LockScreen theme={theme} onToggleTheme={toggleTheme} onAuthenticated={setUser}
         onStaffRegistration={() => { setAuthMode('register'); setShowAuth(true) }} />
   if (user.role === 'DEV' && user.mustChangePassword) return <DevPasswordSetup user={user} theme={theme} onToggleTheme={toggleTheme} onCompleted={setUser} onLogout={logout} />
-  if (user.role === 'ADMIN' && (user.setupRequired || !user.churchId)) return <ChurchOnboarding user={user} theme={theme} onToggleTheme={toggleTheme} onCompleted={updated => { localStorage.setItem('living_bells_user', JSON.stringify(updated)); setUser(updated) }} onLogout={logout} />
+  if (user.role === 'ADMIN' && (user.setupRequired === true || (Object.prototype.hasOwnProperty.call(user, 'churchId') && !user.churchId))) return <ChurchOnboarding user={user} theme={theme} onToggleTheme={toggleTheme} onCompleted={updated => { localStorage.setItem('living_bells_user', JSON.stringify(updated)); setUser(updated) }} onLogout={logout} />
   if (user.role === 'DEV') return <DevDashboard user={user} theme={theme} onToggleTheme={toggleTheme} onLogout={logout} />
 
   function logout() {
