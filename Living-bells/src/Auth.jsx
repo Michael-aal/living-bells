@@ -173,7 +173,7 @@ export default function Auth({ onAuthenticated, onBack, initialMode = 'login', t
         {isRecovery && <>
           <label>Developer email<input type="email" value={recovery.email} onChange={e => setRecovery(current => ({ ...current, email: e.target.value }))} autoComplete="email" required readOnly={recoveryCodeSent} /></label>
           {recoveryCodeSent && <>
-            <label>Email verification code<input type="text" inputMode="numeric" pattern="[0-9]{6}" maxLength="6" value={recovery.code} onChange={e => setRecovery(current => ({ ...current, code: e.target.value.replace(/\\D/g, '').slice(0, 6) }))} autoComplete="one-time-code" placeholder="6-digit code" required /></label>
+            <label>Email verification code<input type="text" inputMode="numeric" pattern="[0-9]{6}" maxLength="6" value={recovery.code} onChange={e => setRecovery(current => ({ ...current, code: e.target.value.replace(/\D/g, '').slice(0, 6) }))} autoComplete="one-time-code" placeholder="6-digit code" required /></label>
             <label>New password<input type="password" minLength="10" value={recovery.password} onChange={e => setRecovery(current => ({ ...current, password: e.target.value }))} autoComplete="new-password" required /></label>
             <label>Confirm new password<input type="password" minLength="10" value={recovery.confirmPassword} onChange={e => setRecovery(current => ({ ...current, confirmPassword: e.target.value }))} autoComplete="new-password" required /></label>
           </>}
