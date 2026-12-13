@@ -754,6 +754,31 @@ function subtitle(p) { return ({ dashboard: 'A clear view of what is happening a
 
 
 function SettingsPage({ user, churchProfile, onEditProfile, onEditChurch, onLogout }) {
+  const [passwordForm, setPasswordForm] = useState({ currentPassword: '', newPassword: '', confirmPassword: '' })
+  const [passwordSaving, setPasswordSaving] = useState(false)
+  const [passwordNotice, setPasswordNotice] = useState('')
+  const [passwordError, setPasswordError] = useState('')
+
+  async function changePassword(event) {
+    event.preventDefault()
+    setPasswordNotice('')
+    setPasswordError('')
+    if (passwordForm.newPassword !== passwordForm.confirmPassword) {
+      setPasswordError('The new passwords do not match.')
+      return
+    }
+    setPasswordSaving(true)
+    try {
+      const result = await api.changeAccountPassword({ currentPassword: passwordForm.currentPassword, newPassword: passwordForm.newPassword })
+      setPasswordNotice(result.message || 'Password changed successfully.')
+      setPasswordForm({ currentPassword: '', newPassword: '', confirmPassword: '' })
+    } catch (error) {
+      setPasswordError(error.message || 'Could not change password.')
+    } finally {
+      setPasswordSaving(false)
+    }
+  }
+
   return <div className="settings-layout">
     {user.role === 'ADMIN' && <section className="card full church-settings-card">
       <div className="card-head"><div><span className="eyebrow">Church identity</span><h2>{churchProfile?.name || 'Church profile'}</h2><p className="card-subtitle">Your church name and logo appear across your workspace. Living Bells remains the platform brand.</p></div></div>
@@ -779,6 +804,16 @@ function SettingsPage({ user, churchProfile, onEditProfile, onEditChurch, onLogo
         <button type="button" className="secondary" onClick={onEditProfile}>Edit profile</button>
         <button type="button" className="primary" onClick={onLogout}>Log out</button>
       </div>
+      <form className="settings-password-form" onSubmit={changePassword}>
+        <h3>Change password</h3>
+        <p className="card-subtitle">Update the password you use to sign in to your account.</p>
+        {passwordNotice && <div className="auth-notice" role="status">{passwordNotice}</div>}
+        {passwordError && <div className="auth-error" role="alert">{passwordError}</div>}
+        <label>Current password<input type="password" autoComplete="current-password" value={passwordForm.currentPassword} onChange={e => setPasswordForm({ ...passwordForm, currentPassword: e.target.value })} required /></label>
+        <label>New password<input type="password" minLength="8" autoComplete="new-password" value={passwordForm.newPassword} onChange={e => setPasswordForm({ ...passwordForm, newPassword: e.target.value })} required /></label>
+        <label>Confirm new password<input type="password" minLength="8" autoComplete="new-password" value={passwordForm.confirmPassword} onChange={e => setPasswordForm({ ...passwordForm, confirmPassword: e.target.value })} required /></label>
+        <button type="submit" className="primary" disabled={passwordSaving}>{passwordSaving ? 'Saving…' : 'Update password'}</button>
+      </form>
     </section>
   </div>
 }
