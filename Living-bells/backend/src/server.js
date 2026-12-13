@@ -337,6 +337,77 @@ app.post('/api/auth/login', async (req, res, next) => {
   }
 })
 
+app.post('/api/auth/dev-recovery/request', async (req, res, next) => {
+  try {
+    const email = String(req.body?.email || '').trim().toLowerCase()
+    if (!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email)) {
+      return res.status(400).json({ message: 'Enter a valid developer email address.' })
+    }
+
+    const user = await prisma.user.findUnique({ where: { email }, select: { id: true, email: true, role: true, isActive: true } })
+    // Keep the response identical for unknown, inactive and non-developer accounts.
+    if (user?.role === 'DEV' && user.isActive && RESEND_API_KEY && RESEND_FROM_EMAIL) {
+      const code = String(crypto.randomInt(0, 1000000)).padStart(6, '0')
+      const codeHash = crypto.createHash('sha256').update(code).digest('hex')
+      const expiresAt = new Date(Date.now() + 10 * 60 * 1000)
+      await prisma.user.update({
+        where: { id: user.id },
+        data: { resetTokenHash: codeHash, resetTokenExpiresAt: expiresAt },
+      })
+      const sent = await sendPlatformEmail({
+        to: user.email,
+        subject: 'Your Living Bells developer recovery code',
+        text: `Your Living Bells developer recovery code is ${code}. It expires in 10 minutes and can be used once. If you did not request this, ignore this email.`,
+        html: `<p>Your Living Bells developer recovery code is:</p><p style="font-size:28px;font-weight:700;letter-spacing:6px">${code}</p><p>It expires in 10 minutes and can be used once. If you did not request this, ignore this email.</p>`,
+      })
+      if (!sent) {
+        await prisma.user.update({ where: { id: user.id }, data: { resetTokenHash: null, resetTokenExpiresAt: null } })
+      }
+    }
+    res.json({ message: 'If the Developer account exists and email delivery is configured, a recovery code has been sent.' })
+  } catch (error) { next(error) }
+})
+
+app.post('/api/auth/dev-recovery/confirm', async (req, res, next) => {
+  try {
+    const email = String(req.body?.email || '').trim().toLowerCase()
+    const code = String(req.body?.code || '').trim()
+    const newPassword = String(req.body?.newPassword || '')
+    if (!email || !/^\\d{6}$/.test(code) || newPassword.length < 10) {
+      return res.status(400).json({ message: 'Enter the six-digit code and a new password of at least 10 characters.' })
+    }
+
+    const user = await prisma.user.findUnique({ where: { email } })
+    if (!user || user.role !== 'DEV' || !user.isActive || !user.resetTokenHash || !user.resetTokenExpiresAt || user.resetTokenExpiresAt <= new Date()) {
+      return res.status(403).json({ message: 'The recovery code is invalid or expired. Request a new code.' })
+    }
+    const suppliedHash = crypto.createHash('sha256').update(code).digest()
+    const storedHash = Buffer.from(user.resetTokenHash, 'hex')
+    if (storedHash.length !== suppliedHash.length || !crypto.timingSafeEqual(storedHash, suppliedHash)) {
+      return res.status(403).json({ message: 'The recovery code is invalid or expired. Request a new code.' })
+    }
+
+    const passwordHash = await bcrypt.hash(newPassword, 12)
+    const updated = await prisma.user.update({
+      where: { id: user.id },
+      data: {
+        passwordHash,
+        mustChangePassword: false,
+        resetTokenHash: null,
+        resetTokenExpiresAt: null,
+        devRecoveryKeyEncrypted: null,
+        devRecoveryKeyNonce: null,
+        devRecoveryKeyCreatedAt: null,
+      },
+    })
+    res.json({
+      message: 'Developer password reset successfully.',
+      token: signToken(updated),
+      user: { id: updated.id, name: updated.name, email: updated.email, role: updated.role, emailVerified: true, mustChangePassword: false },
+    })
+  } catch (error) { next(error) }
+})
+
 app.post('/api/auth/dev-recover', async (req, res, next) => {
   try {
     const email = String(req.body?.email || '').trim().toLowerCase()
