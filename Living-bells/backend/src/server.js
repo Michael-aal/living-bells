@@ -301,10 +301,16 @@ app.post('/api/auth/login', async (req, res, next) => {
     }
 
     const user = await prisma.user.findUnique({ where: { email } })
-    if (!user || !(await bcrypt.compare(password, user.passwordHash))) {
-      return res.status(401).json({ message: 'Invalid email or password' })
-    }
+    if (!user) return res.status(401).json({ message: 'Invalid email or password' })
     if (!user.isActive) return res.status(401).json({ message: 'This account is inactive. Contact your administrator.' })
+
+    // A Developer's initial credential is the server-side DEV_ADMIN_PASSWORD.
+    // Other accounts, and Developers after their initial password change, use bcrypt.
+    if (user.role !== 'DEV' || !user.mustChangePassword) {
+      if (!(await bcrypt.compare(password, user.passwordHash))) {
+        return res.status(401).json({ message: 'Invalid email or password' })
+      }
+    }
 
     const flow = String(req.body?.flow || '')
     const selectedRole = String(req.body?.role || '').toUpperCase()
