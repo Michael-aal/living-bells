@@ -41,7 +41,7 @@ export default function DevDashboard({ user, onLogout, theme = 'light', onToggle
   const [developers, setDevelopers] = useState([])
   const [directory, setDirectory] = useState([])
   const [churches, setChurches] = useState([])
-  const [adminForm, setAdminForm] = useState({ name: '', email: '', password: '', churchId: '' })
+  const [adminForm, setAdminForm] = useState({ name: '', email: '', password: '' })
   const [adminSaving, setAdminSaving] = useState(false)
   const [loading, setLoading] = useState(true)
   const [notice, setNotice] = useState('')
@@ -164,8 +164,8 @@ export default function DevDashboard({ user, onLogout, theme = 'light', onToggle
     setAdminSaving(true)
     try {
       await request('/api/dev/admins', { method: 'POST', body: JSON.stringify(adminForm) })
-      setAdminForm({ name: '', email: '', password: '', churchId: '' })
-      setNotice('Administrator account created successfully.')
+      setAdminForm({ name: '', email: '', password: '' })
+      setNotice('Admin credentials created. Church registration is required on the Admin’s first login.')
       await load()
     } catch (err) {
       setError(err.message || 'Could not create administrator account')
@@ -437,14 +437,13 @@ export default function DevDashboard({ user, onLogout, theme = 'light', onToggle
 
         {tab === 'users' && <section className="dev-panel">
           <div className="dev-panel-head"><div><span className="dev-eyebrow">Account authority</span><h2>Administrator accounts</h2><p>Only the Developer can create or permanently delete church administrator accounts.</p></div><span className="dev-live">Developer only</span></div>
+          <p className="dev-form-intro">Create Admin credentials first. On the Admin’s first successful login, Living Bells will require Church registration before opening the dashboard.</p>
           <form className="dev-form" onSubmit={addAdmin}>
             <label>Administrator name<input value={adminForm.name} onChange={e => setAdminForm({ ...adminForm, name: e.target.value })} minLength="2" required /></label>
             <label>Administrator email<input type="email" value={adminForm.email} onChange={e => setAdminForm({ ...adminForm, email: e.target.value })} required /></label>
             <label>Initial password<input type="password" minLength="8" value={adminForm.password} onChange={e => setAdminForm({ ...adminForm, password: e.target.value })} required /></label>
-            <label>Church workspace<select value={adminForm.churchId} onChange={e => setAdminForm({ ...adminForm, churchId: e.target.value })} required><option value="">Select a church</option>{churches.map(church => <option key={church.id} value={church.id}>{church.name}</option>)}</select></label>
-            <button className="dev-primary" disabled={adminSaving || !churches.length}>{adminSaving ? 'Creating…' : 'Create administrator account'}</button>
+            <button className="dev-primary" disabled={adminSaving}>{adminSaving ? 'Creating…' : 'Create Admin credentials'}</button>
           </form>
-          {!churches.length && <div className="dev-empty">Create or approve a church workspace before assigning an administrator.</div>}
           <div className="dev-table-wrap"><table><thead><tr><th>Name</th><th>Email</th><th>Church</th><th>Status</th><th>Created</th><th>Action</th></tr></thead><tbody>
             {directory.filter(item => item.role === 'ADMIN').map(item => <tr key={item.id}><td><strong>{item.name}</strong></td><td>{item.email}</td><td>{churches.find(church => church.id === item.churchId)?.name || 'Church workspace'}</td><td><span className={item.isActive ? 'dev-status ok' : 'dev-status off'}>{item.isActive ? 'Active' : 'Inactive'}</span></td><td>{date(item.createdAt)}</td><td><div className="dev-actions"><button type="button" className="dev-secondary" onClick={() => setAdminStatus(item, !item.isActive)}>{item.isActive ? 'Deactivate church' : 'Reactivate church'}</button><button type="button" className="dev-danger" onClick={() => deleteAdmin(item)}>Delete account</button></div></td></tr>)}
           </tbody></table>{!directory.some(item => item.role === 'ADMIN') && <div className="dev-empty">No administrator accounts have been created yet.</div>}</div>
