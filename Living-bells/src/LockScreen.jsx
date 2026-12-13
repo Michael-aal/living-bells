@@ -7,7 +7,7 @@ function readIdentity() {
 }
 
 function initials(name = '') {
-  return String(name).trim().split(/\\s+/).slice(0, 2).map(part => part[0] || '').join('').toUpperCase() || 'L'
+  return String(name).trim().split(/\s+/).slice(0, 2).map(part => part[0] || '').join('').toUpperCase() || 'L'
 }
 
 export default function LockScreen({ onAuthenticated, onDeveloperSignIn, onRegisterChurch, onStaffSetup, theme = 'dark', onToggleTheme = () => {} }) {
