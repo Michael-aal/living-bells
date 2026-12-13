@@ -17,11 +17,10 @@ const lagosToday = (value = new Date()) => {
   return `${map.year}-${map.month}-${map.day}`
 }
 
-export default function ActivitiesPage({ user, initialDate = null, onInitialDateHandled, onChanged }) {
-  // A new form always starts on today's Nigerian date. A saved report is only
-  // loaded when that exact date is explicitly selected or opened from history.
-  const defaultDate = initialDate || lagosToday()
-  const base=emptyReport(defaultDate),[reports,setReports]=useState([]),[report,setReport]=useState(base),[saved,setSaved]=useState(base)
+export default function ActivitiesPage({ user, initialDate = null, defaultDate = null, onInitialDateHandled, onChanged }) {
+  // An explicit search date takes priority; otherwise use the current reporting
+  // date once when the page mounts. Do not let the fallback overwrite a search.
+  const base=emptyReport(initialDate || defaultDate || lagosToday()),[reports,setReports]=useState([]),[report,setReport]=useState(base),[saved,setSaved]=useState(base)
   const [loading,setLoading]=useState(true),[saving,setSaving]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState(''),[selectedDate,setSelectedDate]=useState(base.reportDate),[printReport,setPrintReport]=useState(base)
   const editable=canEdit(user.role),dirty=useMemo(()=>!same(reportPayload(report),reportPayload(saved)),[report,saved])
   useEffect(()=>{loadHistory()},[])
