@@ -154,11 +154,12 @@ app.get('/api/auth/staff-invitation', async (req, res, next) => {
     const codeHash = crypto.createHash('sha256').update(code).digest('hex')
     const invitation = await prisma.staffInvitation.findFirst({
       where: { codeHash, usedAt: null, expiresAt: { gt: new Date() } },
-      select: { id: true, expiresAt: true },
+      select: { id: true, expiresAt: true, church: { select: { isActive: true } } },
     })
     if (!invitation) return res.status(404).json({ message: 'Invalid, expired or already used staff code' })
+    if (!invitation.church?.isActive) return res.status(403).json({ message: 'This church is currently inactive. Staff registration is paused until its administrator is reactivated.' })
 
-    res.json(invitation)
+    res.json({ id: invitation.id, expiresAt: invitation.expiresAt })
   } catch (error) {
     next(error)
   }
@@ -226,8 +227,10 @@ app.post('/api/auth/register', async (req, res, next) => {
       invitation = await prisma.staffInvitation.findFirst({
         where: { codeHash, usedAt: null, expiresAt: { gt: new Date() } },
         orderBy: { createdAt: 'desc' },
+        include: { church: { select: { isActive: true } } },
       })
       if (!invitation) return res.status(403).json({ message: 'Invalid, expired or already used staff code' })
+      if (!invitation.church?.isActive) return res.status(403).json({ message: 'This church is currently inactive. Staff registration is paused until its administrator is reactivated.' })
 
       if (registrationName.length < 2 || registrationName.length > 80 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(registrationEmail)) {
         return res.status(400).json({ message: 'Enter your full name and a valid email address' })
