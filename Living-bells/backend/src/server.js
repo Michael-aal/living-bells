@@ -411,17 +411,26 @@ app.post('/api/auth/dev-recovery/confirm', async (req, res, next) => {
     }
 
     const passwordHash = await bcrypt.hash(newPassword, 12)
-    const updated = await prisma.user.update({
-      where: { id: user.id },
-      data: {
-        passwordHash,
-        mustChangePassword: false,
-        resetTokenHash: null,
-        resetTokenExpiresAt: null,
-        devRecoveryKeyEncrypted: null,
-        devRecoveryKeyNonce: null,
-        devRecoveryKeyCreatedAt: null,
-      },
+    const updated = await prisma.$transaction(async tx => {
+      const consumed = await tx.user.updateMany({
+        where: { id: user.id, role: 'DEV', resetTokenHash: user.resetTokenHash, resetTokenExpiresAt: { gt: new Date() } },
+        data: { resetTokenHash: null, resetTokenExpiresAt: null },
+      })
+      if (consumed.count !== 1) {
+        const error = new Error('The recovery code is invalid or expired. Request a new code.')
+        error.code = 'DEV_RECOVERY_UNAVAILABLE'
+        throw error
+      }
+      return tx.user.update({
+        where: { id: user.id },
+        data: {
+          passwordHash,
+          mustChangePassword: false,
+          devRecoveryKeyEncrypted: null,
+          devRecoveryKeyNonce: null,
+          devRecoveryKeyCreatedAt: null,
+        },
+      })
     })
     res.json({
       message: 'Developer password reset successfully.',
