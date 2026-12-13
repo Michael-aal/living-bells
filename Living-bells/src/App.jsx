@@ -113,6 +113,7 @@ function App() {
   const [showAuth, setShowAuth] = useState(() => new URLSearchParams(window.location.hash.slice(1)).has('churchActivation'))
   const [authMode, setAuthMode] = useState(() => new URLSearchParams(window.location.hash.slice(1)).has('churchActivation') ? 'activate' : 'login')
   const [reportEditDate, setReportEditDate] = useState(null)
+  const [attendanceEditDate, setAttendanceEditDate] = useState(null)
   const [financeEditDate, setFinanceEditDate] = useState(null)
   const [reportRefresh, setReportRefresh] = useState(0)
   const [dataRefreshKey, setDataRefreshKey] = useState(0)
@@ -176,7 +177,12 @@ function App() {
 
   const money = n => '₦' + Number(n || 0).toLocaleString('en-NG')
   const normalizedQuery = query.trim().toLowerCase()
-  const visibleAttendance = useMemo(() => !normalizedQuery ? attendance : attendance.filter(item => `${item.service} ${item.date}`.toLowerCase().includes(normalizedQuery)), [attendance, normalizedQuery])
+  const visibleAttendance = useMemo(() => attendance.filter(item => {
+    const matchesQuery = !normalizedQuery || `${item.service} ${item.date}`.toLowerCase().includes(normalizedQuery)
+    const recordDate = dateKey(item.activity?.date || item.recordDate || item.date)
+    const matchesDate = !attendanceEditDate || recordDate === attendanceEditDate
+    return matchesQuery && matchesDate
+  }), [attendance, normalizedQuery, attendanceEditDate])
   const visibleExpenses = useMemo(() => !normalizedQuery ? expenses : expenses.filter(item => `${item.title} ${item.category} ${item.date}`.toLowerCase().includes(normalizedQuery)), [expenses, normalizedQuery])
   const visibleActivities = useMemo(() => !normalizedQuery ? activities : activities.filter(item => `${item.name} ${item.type || ''} ${formatDate(item.date)}`.toLowerCase().includes(normalizedQuery)), [activities, normalizedQuery])
 
@@ -517,6 +523,7 @@ function App() {
       return
     }
     if (result.type === 'Attendance') {
+      setAttendanceEditDate(date)
       if (isAdmin) { setPage('attendance'); return }
       const record = attendance.find(item => String(item.id) === String(result.recordId))
       if (record) {
@@ -563,8 +570,8 @@ function App() {
 
         {loading && <section className="card"><p>Loading your church records...</p></section>}
         {!loading && page === 'dashboard' && <Dashboard user={user} reportingContext={reportingContext} attendance={attendance} expenses={visibleExpenses} finances={finances} activities={visibleActivities} weeklyReports={weeklyReports} money={money} open={setModal} go={setPage} isAdmin={isAdmin} />}
-        {!loading && page === 'attendance' && <Records title="Service attendance" eyebrow="Attendance records" action="Record attendance" onAdd={() => setModal('attendance')} onCreate={async () => { const name = window.prompt('New attendance option name'); if (!name?.trim()) return; try { const created = await api.createOption({ kind: 'ATTENDANCE', name: name.trim() }); setAttendanceOptions(current => [...current.filter(x => x.name !== created.name), created]); setSync(created.offline ? 'Attendance option saved offline' : 'Backend connected') } catch (error) { setSync(error.message || 'Could not create attendance option') } }} isAdmin={isAdmin} onPrint={() => printReport('Attendance report')}><table><thead><tr><th>Service</th><th>Date</th><th>Total people</th><th>Status</th>{isAdmin && <th>Recorded by</th>}{!isAdmin && <th>Action</th>}</tr></thead><tbody>{visibleAttendance.map(r => <tr key={r.id}><td><b>{r.service}</b></td><td>{r.date}</td><td><b>{r.total}</b></td><td><span className="pill">Recorded</span></td>{isAdmin && <td>{r.recordedBy?.name || 'Unknown'}</td>}{!isAdmin && <td><button type="button" className="danger-button" onClick={()=>deleteAttendanceRecord(r.id)}>Delete</button></td>}</tr>)}</tbody></table>{!attendance.length && <p>No attendance records yet.</p>}</Records>}
-        {!loading && page === 'activities' && <ActivitiesPage user={user} initialDate={reportEditDate || reportingContext?.date} onInitialDateHandled={() => setReportEditDate(null)} onChanged={() => { setDataRefreshKey(value => value + 1); setReportRefresh(value => value + 1) }} />}
+        {!loading && page === 'attendance' && <>{attendanceEditDate && <div className="card full record-date-filter"><span>Showing attendance for <b>{formatDate(attendanceEditDate)}</b></span><button type="button" className="secondary small-button" onClick={() => setAttendanceEditDate(null)}>Clear date filter</button></div>}<Records title="Service attendance" eyebrow="Attendance records" action="Record attendance" onAdd={() => setModal('attendance')} onCreate={async () => { const name = window.prompt('New attendance option name'); if (!name?.trim()) return; try { const created = await api.createOption({ kind: 'ATTENDANCE', name: name.trim() }); setAttendanceOptions(current => [...current.filter(x => x.name !== created.name), created]); setSync(created.offline ? 'Attendance option saved offline' : 'Backend connected') } catch (error) { setSync(error.message || 'Could not create attendance option') } }} isAdmin={isAdmin} onPrint={() => printReport('Attendance report')}><table><thead><tr><th>Service</th><th>Date</th><th>Total people</th><th>Status</th>{isAdmin && <th>Recorded by</th>}{!isAdmin && <th>Action</th>}</tr></thead><tbody>{visibleAttendance.map(r => <tr key={r.id}><td><b>{r.service}</b></td><td>{r.date}</td><td><b>{r.total}</b></td><td><span className="pill">Recorded</span></td>{isAdmin && <td>{r.recordedBy?.name || 'Unknown'}</td>}{!isAdmin && <td><button type="button" className="danger-button" onClick={()=>deleteAttendanceRecord(r.id)}>Delete</button></td>}</tr>)}</tbody></table>{!visibleAttendance.length && <p>{attendanceEditDate ? 'No attendance records found for this date.' : 'No attendance records yet.'}</p>}</Records></>}
+        {!loading && page === 'activities' && <ActivitiesPage user={user} initialDate={reportEditDate} defaultDate={reportingContext?.date} onInitialDateHandled={() => setReportEditDate(null)} onChanged={() => { setDataRefreshKey(value => value + 1); setReportRefresh(value => value + 1) }} />}
         {!loading && page === 'finance' && <FinancePage user={user} initialDate={financeEditDate || reportingContext?.date} onInitialDateHandled={() => setFinanceEditDate(null)} onChanged={() => { setDataRefreshKey(value => value + 1); setReportRefresh(value => value + 1) }} />}
         {!loading && page === 'staff' && isAdmin && <StaffPage staff={staff} invitations={staffInvitations} staffCount={staffCount} selectedStaff={selectedStaff} setSelectedStaff={setSelectedStaff} reviews={reviews} attendance={attendance} expenses={expenses} activities={activities} finances={finances} weeklyReports={weeklyReports} onReview={() => setModal('review')} onInvite={() => setModal('invite-staff')} onPrint={() => printReport(selectedStaff ? selectedStaff.name + ' Sunday reviews' : 'Staff report')} onToggleStatus={toggleStaffStatus} onDelete={deleteStaff} />}
         {!loading && page === 'calendar' && <ReportingCalendar user={user} current={reportingContext} />}
