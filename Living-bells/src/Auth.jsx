@@ -10,7 +10,8 @@ export default function Auth({ onAuthenticated, onBack, initialMode = 'login', t
   const [notice, setNotice] = useState('')
   const [activationToken] = useState(activationTokenFromUrl)
   const [form, setForm] = useState({ name: '', email: '', password: '', confirmPassword: '', role: 'STAFF', inviteCode: '', department: '' })
-  const [recovery, setRecovery] = useState({ email: '', recoveryKey: '', password: '', confirmPassword: '' })
+  const [recovery, setRecovery] = useState({ email: '', code: '', password: '', confirmPassword: '' })
+  const [recoveryCodeSent, setRecoveryCodeSent] = useState(false)
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
   const [invitation, setInvitation] = useState(null)
@@ -44,8 +45,14 @@ export default function Auth({ onAuthenticated, onBack, initialMode = 'login', t
 
       if (mode === 'recovery') {
         const recoveryEmail = recovery.email.trim().toLowerCase()
+        if (!recoveryCodeSent) {
+          const result = await api.requestDevRecovery({ email: recoveryEmail })
+          setRecoveryCodeSent(true)
+          setNotice(result.message || 'If the Developer account exists and email delivery is configured, a recovery code has been sent.')
+          return
+        }
         if (recovery.password !== recovery.confirmPassword) throw new Error('Passwords do not match')
-        const result = await api.recoverDevPassword({ email: recoveryEmail, recoveryKey: recovery.recoveryKey, newPassword: recovery.password })
+        const result = await api.confirmDevRecovery({ email: recoveryEmail, code: recovery.code, newPassword: recovery.password })
         if (result.token) localStorage.setItem('living_bells_token', result.token)
         localStorage.removeItem('living_bells_offline_session')
         localStorage.setItem('living_bells_user', JSON.stringify(result.user))
@@ -130,7 +137,7 @@ export default function Auth({ onAuthenticated, onBack, initialMode = 'login', t
       <h1>{isRecovery ? 'Recover developer access' : isApplication ? 'Apply for Living Bells' : isActivation ? 'Activate your church account' : isLogin ? 'Welcome back' : 'Create your staff account'}</h1>
       <p className="auth-subtitle">
         {isRecovery
-          ? 'Use the recovery key generated for your developer account. You can view it again from Developer Console → Security.'
+          ? recoveryCodeSent ? 'Enter the six-digit code sent to your registered Developer email. It expires in 10 minutes.' : 'We will email a one-time recovery code to your registered Developer email. The code expires in 10 minutes.'
           : isApplication
             ? 'Submit your church details. Your application stays pending until the Living Bells developer team reviews it.'
             : isActivation
@@ -164,11 +171,14 @@ export default function Auth({ onAuthenticated, onBack, initialMode = 'login', t
         </>}
 
         {isRecovery && <>
-          <label>Developer email<input type="email" value={recovery.email} onChange={e => setRecovery(current => ({ ...current, email: e.target.value }))} autoComplete="email" required /></label>
-          <label>Recovery key<input type="text" value={recovery.recoveryKey} onChange={e => setRecovery(current => ({ ...current, recoveryKey: e.target.value.toUpperCase() }))} autoComplete="off" placeholder="LB-XXXXX-XXXXX-XXXXX-XXXXX" required /></label>
-          <label>New password<input type="password" minLength="8" value={recovery.password} onChange={e => setRecovery(current => ({ ...current, password: e.target.value }))} autoComplete="new-password" required /></label>
-          <label>Confirm new password<input type="password" minLength="8" value={recovery.confirmPassword} onChange={e => setRecovery(current => ({ ...current, confirmPassword: e.target.value }))} autoComplete="new-password" required /></label>
-          <button className="primary auth-submit" disabled={loading}>{loading ? 'Recovering…' : 'Reset developer password'}</button>
+          <label>Developer email<input type="email" value={recovery.email} onChange={e => setRecovery(current => ({ ...current, email: e.target.value }))} autoComplete="email" required readOnly={recoveryCodeSent} /></label>
+          {recoveryCodeSent && <>
+            <label>Email verification code<input type="text" inputMode="numeric" pattern="[0-9]{6}" maxLength="6" value={recovery.code} onChange={e => setRecovery(current => ({ ...current, code: e.target.value.replace(/\\D/g, '').slice(0, 6) }))} autoComplete="one-time-code" placeholder="6-digit code" required /></label>
+            <label>New password<input type="password" minLength="10" value={recovery.password} onChange={e => setRecovery(current => ({ ...current, password: e.target.value }))} autoComplete="new-password" required /></label>
+            <label>Confirm new password<input type="password" minLength="10" value={recovery.confirmPassword} onChange={e => setRecovery(current => ({ ...current, confirmPassword: e.target.value }))} autoComplete="new-password" required /></label>
+          </>}
+          <button className="primary auth-submit" disabled={loading}>{loading ? 'Please wait…' : recoveryCodeSent ? 'Verify code and reset password' : 'Send recovery code'}</button>
+          {recoveryCodeSent && <button type="button" className="secondary wide" disabled={loading} onClick={() => { setRecoveryCodeSent(false); setRecovery(current => ({ ...current, code: '', password: '', confirmPassword: '' })); setNotice('') }}>Use a different email / request another code</button>}
         </>}
         {mode === 'register' && <label>Account type<select value={form.role} onChange={e => { update('role', e.target.value); setInvitation(null); setError('') }}><option value="STAFF">Staff</option></select></label>}
 
@@ -209,10 +219,10 @@ export default function Auth({ onAuthenticated, onBack, initialMode = 'login', t
       </form>
 
       <div className="auth-switch">
-        {isRecovery ? <>Remembered your password? <button type="button" onClick={() => { setError(''); setMode('login') }}>Sign in</button></>
+        {isRecovery ? <>Remembered your password? <button type="button" onClick={() => { setError(''); setNotice(''); setRecoveryCodeSent(false); setMode('login') }}>Sign in</button></>
           : isApplication ? <>Already have an account? <button type="button" onClick={() => { setError(''); setNotice(''); setApplicationSubmitted(null); setMode('login') }}>Sign in</button></>
             : isActivation ? <>Have an activation problem? <button type="button" onClick={() => { setError(''); setMode('login') }}>Return to sign in</button></>
-              : isLogin ? <><button type="button" onClick={() => { setError(''); setMode('recovery'); setRecovery(current => ({ ...current, email: form.email })) }}>Forgot developer password?</button></>
+              : isLogin ? <><button type="button" onClick={() => { setError(''); setNotice(''); setRecoveryCodeSent(false); setMode('recovery'); setRecovery(current => ({ ...current, email: form.email, code: '', password: '', confirmPassword: '' })) }}>Forgot developer password?</button></>
                 : <>Already registered? <button type="button" onClick={() => { setError(''); setMode('login'); setInvitation(null) }}>Sign in</button></>}
       </div>
     </section>
