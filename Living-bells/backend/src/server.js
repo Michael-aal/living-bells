@@ -150,7 +150,7 @@ app.get('/api/auth/staff-invitation', async (req, res, next) => {
     const codeHash = crypto.createHash('sha256').update(code).digest('hex')
     const invitation = await prisma.staffInvitation.findFirst({
       where: { codeHash, usedAt: null, expiresAt: { gt: new Date() } },
-      select: { id: true, name: true, email: true, department: true, position: true, expiresAt: true },
+      select: { id: true, expiresAt: true },
     })
     if (!invitation) return res.status(404).json({ message: 'Invalid, expired or already used staff code' })
 
@@ -211,6 +211,8 @@ app.post('/api/auth/register', async (req, res, next) => {
     let registrationName = String(name || '').trim()
     let registrationEmail = String(email || '').trim().toLowerCase()
     let invitation = null
+    const department = String(req.body?.department || '').trim() || null
+    const position = String(req.body?.position || '').trim() || null
 
     if (normalizedRole === 'STAFF') {
       const code = String(inviteCode || '').trim().toUpperCase()
@@ -223,8 +225,9 @@ app.post('/api/auth/register', async (req, res, next) => {
       })
       if (!invitation) return res.status(403).json({ message: 'Invalid, expired or already used staff code' })
 
-      registrationName = invitation.name
-      registrationEmail = invitation.email
+      if (registrationName.length < 2 || registrationName.length > 80 || !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(registrationEmail)) {
+        return res.status(400).json({ message: 'Enter your full name and a valid email address' })
+      }
     } else {
       if (!registrationName || !registrationEmail) return res.status(400).json({ message: 'Name and email are required' })
     }
@@ -240,15 +243,22 @@ app.post('/api/auth/register', async (req, res, next) => {
         email: registrationEmail,
         passwordHash,
         role: normalizedRole,
-        department: normalizedRole === 'STAFF' ? invitation.department : null,
-        position: invitation.position,
+        department: normalizedRole === 'STAFF' ? department : null,
+        position: normalizedRole === 'STAFF' ? position : null,
         churchId: invitation.churchId,
         emailVerifiedAt: new Date(),
       },
     })
 
     if (invitation) {
-      await prisma.staffInvitation.update({ where: { id: invitation.id }, data: { usedAt: new Date() } })
+      const consumed = await prisma.staffInvitation.updateMany({
+        where: { id: invitation.id, usedAt: null, expiresAt: { gt: new Date() } },
+        data: { usedAt: new Date() },
+      })
+      if (consumed.count !== 1) {
+        await prisma.user.delete({ where: { id: user.id } })
+        return res.status(409).json({ message: 'This staff code has expired or has already been used' })
+      }
     }
 
     const safeUser = {
@@ -621,6 +631,19 @@ app.patch('/api/notifications/:id/read', async (req, res, next) => {
   } catch (error) { next(error) }
 })
 
+app.patch('/api/auth/password', async (req, res, next) => {
+  try {
+    const currentPassword = String(req.body?.currentPassword || '')
+    const newPassword = String(req.body?.newPassword || '')
+    if (newPassword.length < 8) return res.status(400).json({ message: 'New password must be at least 8 characters' })
+    const user = await prisma.user.findUnique({ where: { id: currentUserId(req) } })
+    if (!user || !(await bcrypt.compare(currentPassword, user.passwordHash))) return res.status(401).json({ message: 'Current password is incorrect' })
+    const passwordHash = await bcrypt.hash(newPassword, 12)
+    await prisma.user.update({ where: { id: user.id }, data: { passwordHash } })
+    res.json({ message: 'Password changed successfully' })
+  } catch (error) { next(error) }
+})
+
 app.patch('/api/dev/security/password', requireDevReady, async (req, res, next) => {
   try {
     const currentPassword = String(req.body?.currentPassword || '')
@@ -635,6 +658,63 @@ app.patch('/api/dev/security/password', requireDevReady, async (req, res, next) 
     await prisma.user.update({ where: { id: user.id }, data: { passwordHash } })
     res.json({ message: 'Developer password changed successfully' })
   } catch (error) { next(error) }
+})
+
+app.get('/api/dev/churches', requireDevReady, async (_req, res, next) => {
+  try {
+    const churches = await prisma.church.findMany({
+      where: { isActive: true },
+      orderBy: { name: 'asc' },
+      select: { id: true, name: true },
+    })
+    res.json(churches)
+  } catch (error) { next(error) }
+})
+
+app.get('/api/dev/admins', requireDevReady, async (_req, res, next) => {
+  try {
+    const admins = await prisma.user.findMany({
+      where: { role: 'ADMIN' },
+      orderBy: { createdAt: 'desc' },
+      select: { id: true, name: true, email: true, churchId: true, isActive: true, createdAt: true, church: { select: { name: true } } },
+    })
+    res.json(admins)
+  } catch (error) { next(error) }
+})
+
+app.post('/api/dev/admins', requireDevReady, async (req, res, next) => {
+  try {
+    const name = String(req.body?.name || '').trim()
+    const email = String(req.body?.email || '').trim().toLowerCase()
+    const password = String(req.body?.password || '')
+    const churchId = Number(req.body?.churchId)
+    if (name.length < 2 || !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email) || password.length < 8 || !Number.isInteger(churchId)) {
+      return res.status(400).json({ message: 'Name, valid email, church and a password of at least 8 characters are required' })
+    }
+    const church = await prisma.church.findUnique({ where: { id: churchId }, select: { id: true, isActive: true } })
+    if (!church || !church.isActive) return res.status(404).json({ message: 'Select an active church' })
+    if (await prisma.user.findUnique({ where: { email }, select: { id: true } })) return res.status(409).json({ message: 'An account with this email already exists' })
+    const passwordHash = await bcrypt.hash(password, 12)
+    const admin = await prisma.user.create({
+      data: { name, email, passwordHash, role: 'ADMIN', churchId, emailVerifiedAt: new Date(), isActive: true },
+      select: { id: true, name: true, email: true, role: true, churchId: true, isActive: true, createdAt: true },
+    })
+    res.status(201).json(admin)
+  } catch (error) { next(error) }
+})
+
+app.delete('/api/dev/admins/:id', requireDevReady, async (req, res, next) => {
+  try {
+    const id = Number(req.params.id)
+    if (!Number.isInteger(id) || id < 1) return res.status(400).json({ message: 'Invalid administrator id' })
+    const admin = await prisma.user.findFirst({ where: { id, role: 'ADMIN' }, select: { id: true } })
+    if (!admin) return res.status(404).json({ message: 'Administrator account not found' })
+    await prisma.user.delete({ where: { id } })
+    res.json({ message: 'Administrator account deleted' })
+  } catch (error) {
+    if (error?.code === 'P2003') return res.status(409).json({ message: 'This administrator has historical records that prevent permanent deletion. Deactivate the account instead.' })
+    next(error)
+  }
 })
 
 app.get('/api/dev/developers', requireDevReady, async (_req, res, next) => {
@@ -1405,32 +1485,26 @@ app.delete('/api/finances/:id', requireStaff, async (req, res, next) => {
 
 app.post('/api/admin/staff/invitations', requireAdmin, async (req, res, next) => {
   try {
-    const name = String(req.body.name || '').trim()
-    const email = String(req.body.email || '').trim().toLowerCase()
-    const department = String(req.body.department || '').trim()
-    const position = String(req.body.position || '').trim()
-    const allowedDepartments = ['Media', 'Technical', 'Security', 'Secretary', 'Others']
-
-    if (name.length < 2 || !email || !email.includes('@') || !allowedDepartments.includes(department) || position.length < 2) {
-      return res.status(400).json({ message: 'Name, valid email, department and position are required' })
-    }
-    if (await prisma.user.findUnique({ where: { email }, select: { id: true } })) {
-      return res.status(409).json({ message: 'An account with this email already exists' })
-    }
-
-    const code = crypto.randomBytes(5).toString('hex').toUpperCase()
+    const code = crypto.randomBytes(6).toString('hex').toUpperCase()
     const codeHash = crypto.createHash('sha256').update(code).digest('hex')
-    const expiresAt = new Date(Date.now() + 48 * 60 * 60 * 1000)
-
-    await prisma.staffInvitation.updateMany({ where: { email, usedAt: null }, data: { expiresAt: new Date() } })
+    const expiresAt = new Date(Date.now() + 10 * 60 * 1000)
 
     const invitation = await prisma.staffInvitation.create({
-      data: { name, email, department, position, codeHash, invitedById: currentUserId(req), churchId: req.user.churchId, expiresAt },
+      data: {
+        name: null,
+        email: null,
+        department: null,
+        position: null,
+        codeHash,
+        invitedById: currentUserId(req),
+        churchId: req.user.churchId,
+        expiresAt,
+      },
     })
 
     res.status(201).json({
-      message: 'Staff invitation created successfully',
-      invitation: { id: invitation.id, name, email, department, position, code, expiresAt, usedAt: null, status: 'Unused' },
+      message: 'Staff invitation created successfully. It expires in exactly 10 minutes.',
+      invitation: { id: invitation.id, code, expiresAt, usedAt: null, status: 'Unused' },
     })
   } catch (error) { next(error) }
 })
@@ -1439,7 +1513,7 @@ app.get('/api/admin/staff/invitations', requireAdmin, async (_req, res, next) =>
   try {
     const invitations = await prisma.staffInvitation.findMany({
       orderBy: { createdAt: 'desc' },
-      select: { id: true, name: true, email: true, department: true, expiresAt: true, usedAt: true, createdAt: true },
+      select: { id: true, expiresAt: true, usedAt: true, createdAt: true },
     })
     res.json(invitations.map(item => ({
       ...item,
