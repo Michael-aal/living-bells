@@ -301,20 +301,38 @@ app.post('/api/auth/login', async (req, res, next) => {
     }
 
     const user = await prisma.user.findUnique({ where: { email } })
-    if (!user || !(await bcrypt.compare(password, user.passwordHash))) {
-      return res.status(401).json({ message: 'Invalid email or password' })
-    }
+    if (!user) return res.status(401).json({ message: 'Invalid email or password' })
     if (!user.isActive) return res.status(401).json({ message: 'This account is inactive. Contact your administrator.' })
+
+    // A Developer's initial credential is the server-side DEV_ADMIN_PASSWORD.
+    // Other accounts, and Developers after their initial password change, use bcrypt.
+    if (user.role !== 'DEV' || !user.mustChangePassword) {
+      if (!(await bcrypt.compare(password, user.passwordHash))) {
+        return res.status(401).json({ message: 'Invalid email or password' })
+      }
+    }
 
     const flow = String(req.body?.flow || '')
     const selectedRole = String(req.body?.role || '').toUpperCase()
-    if (user.role === 'DEV' && flow !== 'developer') {
-      return res.status(403).json({ message: 'Developer accounts must use the normal Developer login.' })
+    if (flow !== 'lockscreen') {
+      return res.status(403).json({ message: 'All accounts must use the shared lock screen.' })
     }
-    if (user.role !== 'DEV') {
-      if (flow !== 'lockscreen') return res.status(403).json({ message: 'Admin and Staff accounts must use the shared lock screen.' })
-      if (!['ADMIN', 'STAFF'].includes(selectedRole) || user.role !== selectedRole) {
-        return res.status(403).json({ message: 'The selected role does not match this account.' })
+    if (user.role !== selectedRole || !['ADMIN', 'STAFF', 'DEV'].includes(selectedRole)) {
+      return res.status(403).json({ message: 'The selected role does not match this account.' })
+    }
+    if (user.role === 'DEV') {
+      const configuredEmail = String(process.env.DEV_ADMIN_EMAIL || '').trim().toLowerCase()
+      const configuredPassword = String(process.env.DEV_ADMIN_PASSWORD || '')
+      if (!configuredEmail || !configuredPassword || email !== configuredEmail) {
+        return res.status(503).json({ message: 'Developer sign-in is not configured. Check the backend environment.' })
+      }
+      if (user.mustChangePassword) {
+        const submitted = Buffer.from(password)
+        const expected = Buffer.from(configuredPassword)
+        const matches = submitted.length === expected.length && crypto.timingSafeEqual(submitted, expected)
+        if (!matches) return res.status(401).json({ message: 'Invalid email or password' })
+      } else if (!(await bcrypt.compare(password, user.passwordHash))) {
+        return res.status(401).json({ message: 'Invalid email or password' })
       }
     }
 
