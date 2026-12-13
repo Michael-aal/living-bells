@@ -1779,7 +1779,7 @@ app.get('/api/admin/staff/invitations', requireAdmin, async (req, res, next) => 
   } catch (error) { next(error) }
 })
 
-app.get('/api/admin/staff/count', requireAdmin, async (_req, res, next) => {
+app.get('/api/admin/staff/count', requireAdmin, async (req, res, next) => {
   try {
     const [active, pending] = await Promise.all([
       prisma.user.count({ where: { role: 'STAFF', isActive: true, deletedAt: null, ...(req.user.role === 'DEV' ? {} : { churchId: req.user.churchId }) } }),
@@ -1789,7 +1789,7 @@ app.get('/api/admin/staff/count', requireAdmin, async (_req, res, next) => {
   } catch (error) { next(error) }
 })
 
-app.get('/api/admin/staff', requireAdmin, async (_req, res, next) => {
+app.get('/api/admin/staff', requireAdmin, async (req, res, next) => {
   try {
     const staff = await prisma.user.findMany({
       where: { role: 'STAFF', deletedAt: null, ...(req.user.role === 'DEV' ? {} : { churchId: req.user.churchId }) },
