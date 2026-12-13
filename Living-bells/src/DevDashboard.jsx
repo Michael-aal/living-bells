@@ -436,8 +436,8 @@ export default function DevDashboard({ user, onLogout, theme = 'light', onToggle
 
         {tab === 'invitations' && <section className="dev-panel">
           <div className="dev-panel-head"><div><span className="dev-eyebrow">Onboarding</span><h2>Staff invitations</h2><p>Invitation state is read directly from the backend.</p></div></div>
-          <div className="dev-table-wrap"><table><thead><tr><th>Name</th><th>Email</th><th>Department</th><th>Position</th><th>Status</th><th>Expires</th></tr></thead><tbody>
-            {invitations.map(item => <tr key={item.id}><td><strong>{item.name}</strong></td><td>{item.email}</td><td>{item.department}</td><td>{item.position || '—'}</td><td><span className="dev-status">{item.status || 'Unused'}</span></td><td>{date(item.expiresAt)}</td></tr>)}
+          <div className="dev-table-wrap"><table><thead><tr><th>Invitation</th><th>Status</th><th>Generated</th><th>Expires</th></tr></thead><tbody>
+            {invitations.map(item => <tr key={item.id}><td><strong>Staff code #{item.id}</strong></td><td><span className="dev-status">{item.status || 'Unused'}</span></td><td>{date(item.createdAt)}</td><td>{date(item.expiresAt)}</td></tr>)}
           </tbody></table>{!invitations.length && <div className="dev-empty">No invitations found.</div>}</div>
         </section>}
 
