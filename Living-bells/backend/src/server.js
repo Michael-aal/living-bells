@@ -354,6 +354,12 @@ app.post('/api/auth/login', async (req, res, next) => {
 app.post('/api/auth/dev-recovery/request', async (req, res, next) => {
   try {
     const email = String(req.body?.email || '').trim().toLowerCase()
+    const operatorKey = String(req.body?.operatorKey || '')
+    const configuredKey = String(process.env.DEV_RECOVERY_OPERATOR_KEY || '')
+    const suppliedKeyBuffer = Buffer.from(operatorKey)
+    const configuredKeyBuffer = Buffer.from(configuredKey)
+    const operatorAuthorized = Boolean(configuredKey && suppliedKeyBuffer.length === configuredKeyBuffer.length && crypto.timingSafeEqual(suppliedKeyBuffer, configuredKeyBuffer))
+    if (!operatorAuthorized) return res.status(403).json({ message: 'Developer recovery is not authorized on this server. Contact the system operator.' })
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
       return res.status(400).json({ message: 'Enter a valid developer email address.' })
     }
@@ -364,7 +370,7 @@ app.post('/api/auth/dev-recovery/request', async (req, res, next) => {
     }
     const user = await prisma.user.findUnique({ where: { email }, select: { id: true, email: true, role: true, isActive: true } })
     // Keep the response identical for unknown, inactive and non-developer accounts.
-    if (user?.role === 'DEV' && user.isActive && RESEND_API_KEY && RESEND_FROM_EMAIL) {
+    if (user?.role === 'DEV' && user.isActive) {
       const code = String(crypto.randomInt(0, 1000000)).padStart(6, '0')
       const codeHash = crypto.createHash('sha256').update(`${user.id}:${code}`).digest('hex')
       const expiresAt = new Date(Date.now() + 10 * 60 * 1000)
@@ -372,18 +378,9 @@ app.post('/api/auth/dev-recovery/request', async (req, res, next) => {
         where: { id: user.id },
         data: { resetTokenHash: codeHash, resetTokenExpiresAt: expiresAt },
       })
-      let sent = false
-      try { sent = await sendPlatformEmail({
-        to: user.email,
-        subject: 'Your Living Bells developer recovery code',
-        text: `Your Living Bells developer recovery code is ${code}. It expires in 10 minutes and can be used once. If you did not request this, ignore this email.`,
-        html: `<p>Your Living Bells developer recovery code is:</p><p style="font-size:28px;font-weight:700;letter-spacing:6px">${code}</p><p>It expires in 10 minutes and can be used once. If you did not request this, ignore this email.</p>`,
-      }) } catch { sent = false }
-      if (!sent) {
-        await prisma.user.update({ where: { id: user.id }, data: { resetTokenHash: null, resetTokenExpiresAt: null } })
-      }
+      res.json({ message: 'Recovery code generated. It expires in 10 minutes and can be used once.', recoveryCode: code })
     }
-    res.json({ message: 'If the Developer account exists and email delivery is configured, a recovery code has been sent.' })
+    if (!res.headersSent) res.json({ message: 'If the Developer account exists, a recovery code was generated.' })
   } catch (error) { next(error) }
 })
 
