@@ -232,7 +232,7 @@ app.post('/api/auth/register', async (req, res, next) => {
       const code = String(inviteCode || '').trim().toUpperCase()
       if (!code) return res.status(400).json({ message: 'A staff code is required' })
 
-      const codeHash = crypto.createHash('sha256').update(code).digest('hex')
+      const codeHash = crypto.createHash('sha256').update(`${user.id}:${code}`).digest('hex')
       invitation = await prisma.staffInvitation.findFirst({
         where: { codeHash, usedAt: null, expiresAt: { gt: new Date() } },
         orderBy: { createdAt: 'desc' },
@@ -354,7 +354,7 @@ app.post('/api/auth/login', async (req, res, next) => {
 app.post('/api/auth/dev-recovery/request', async (req, res, next) => {
   try {
     const email = String(req.body?.email || '').trim().toLowerCase()
-    if (!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email)) {
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
       return res.status(400).json({ message: 'Enter a valid developer email address.' })
     }
 
@@ -392,7 +392,7 @@ app.post('/api/auth/dev-recovery/confirm', async (req, res, next) => {
     const email = String(req.body?.email || '').trim().toLowerCase()
     const code = String(req.body?.code || '').trim()
     const newPassword = String(req.body?.newPassword || '')
-    if (!email || !/^\\d{6}$/.test(code) || newPassword.length < 10) {
+    if (!email || !/^\d{6}$/.test(code) || newPassword.length < 10) {
       return res.status(400).json({ message: 'Enter the six-digit code and a new password of at least 10 characters.' })
     }
 
