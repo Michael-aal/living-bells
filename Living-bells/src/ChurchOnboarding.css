@@ -7,5 +7,16 @@
 .church-onboarding-card form{display:grid;gap:16px}.church-onboarding-card label{display:grid;gap:7px;font-size:13px;font-weight:650}.church-onboarding-card label span{display:inline;font-weight:400;opacity:.6}.church-onboarding-card input{width:100%;min-width:0;padding:13px 14px;border:1px solid rgba(150,130,180,.3);border-radius:11px;background:rgba(255,255,255,.045);color:inherit;font:inherit;outline:none}.church-onboarding-card input:focus{border-color:#8b5cf6;box-shadow:0 0 0 3px rgba(139,92,246,.14)}
 .church-onboarding-grid{display:grid;grid-template-columns:1fr 1fr;gap:14px}.church-onboarding-submit{border:0;border-radius:12px;padding:15px 18px;background:#8b5cf6;color:#fff;font:inherit;font-weight:800;cursor:pointer}.church-onboarding-submit:disabled{opacity:.55;cursor:not-allowed}
 .church-onboarding-error{padding:12px 14px;border-radius:10px;margin:14px 0;background:rgba(220,38,38,.12);color:#fca5a5}.church-onboarding-footnote{text-align:center;font-size:12px;line-height:1.5;opacity:.65;margin:18px 0 10px}.church-onboarding-logout{display:block;margin:0 auto;border:0;background:transparent;color:inherit;text-decoration:underline;opacity:.65;cursor:pointer}
-:root[data-theme="light"] .church-onboarding-shell{background:#f7f5fb;color:#171123}:root[data-theme="light"] .church-onboarding-card{background:#fff;box-shadow:0 24px 80px rgba(35,20,60,.1)}:root[data-theme="light"] .church-onboarding-card input{background:#fff;border-color:#ded7eb}:root[data-theme="light"] .church-onboarding-owner{background:#f2edff}
+:root[data-theme="light"] .church-onboarding-shell{color-scheme:light;background:radial-gradient(circle at 12% 8%,rgba(139,92,246,.10),transparent 34%),#f7f5fb;color:#171123}
+:root[data-theme="light"] .church-onboarding-card{background:#fff;color:#171123;border-color:#e8e1f2;box-shadow:0 24px 80px rgba(35,20,60,.1)}
+:root[data-theme="light"] .church-onboarding-card h1,:root[data-theme="light"] .church-onboarding-card label,:root[data-theme="light"] .church-onboarding-owner strong{color:#171123}
+:root[data-theme="light"] .church-onboarding-intro,:root[data-theme="light"] .church-onboarding-footnote,:root[data-theme="light"] .church-onboarding-brand small{color:#625b70}
+:root[data-theme="light"] .church-onboarding-card input{background:#fff;color:#171123;border-color:#ded7eb}
+:root[data-theme="light"] .church-onboarding-card input::placeholder{color:#9891a4;opacity:1}
+:root[data-theme="light"] .church-onboarding-card input:focus{border-color:#8b5cf6;box-shadow:0 0 0 3px rgba(139,92,246,.13)}
+:root[data-theme="light"] .church-onboarding-owner{background:#f2edff;border:1px solid #e6dcff}
+:root[data-theme="light"] .church-onboarding-owner span,:root[data-theme="light"] .church-onboarding-owner small{color:#625b70}
+:root[data-theme="light"] .church-onboarding-logout{color:#625b70}
+:root[data-theme="light"] .church-onboarding-error{background:#fff0f0;color:#a61b1b;border:1px solid #ffd4d4}
+:root[data-theme="light"] .church-onboarding-theme{background:#fff;color:#171123;border-color:#e3dced}
 @media(max-width:560px){.church-onboarding-grid{grid-template-columns:1fr}.church-onboarding-card{border-radius:18px}.church-onboarding-theme{top:10px;right:10px}}
