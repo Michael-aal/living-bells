@@ -8,7 +8,7 @@ import DevDashboard from './DevDashboard'
 import SupportPage from './SupportPage'
 import DevPasswordSetup from './DevPasswordSetup'
 import Auth from './Auth'
-import Landing from './Landing'
+import LockScreen from './LockScreen'
 import ReportingWeekPicker from './ReportingWeekPicker'
 import { api, syncOfflineQueue } from './api'
 import { getQueueForOwner } from './offlineStore'
@@ -277,11 +277,14 @@ function App() {
 
   if (!user) return showAuth
     ? <Auth theme={theme} onToggleTheme={toggleTheme} initialMode={authMode} onAuthenticated={setUser} onBack={() => { setShowAuth(false); setAuthMode('login') }} />
-    : <Landing theme={theme} onToggleTheme={toggleTheme} onSignIn={() => { setAuthMode('login'); setShowAuth(true) }} onRegister={() => { setAuthMode('apply'); setShowAuth(true) }} />
+    : <LockScreen theme={theme} onToggleTheme={toggleTheme} onAuthenticated={setUser}
+        onDeveloperSignIn={() => { setAuthMode('login'); setShowAuth(true) }}
+        onStaffRegistration={() => { setAuthMode('register'); setShowAuth(true) }} />
   if (user.role === 'DEV' && user.mustChangePassword) return <DevPasswordSetup user={user} theme={theme} onToggleTheme={toggleTheme} onCompleted={setUser} onLogout={logout} />
   if (user.role === 'DEV') return <DevDashboard user={user} theme={theme} onToggleTheme={toggleTheme} onLogout={logout} />
 
   function logout() {
+    if (user && user.role !== 'DEV') localStorage.setItem('living_bells_lock_identity', JSON.stringify({ name: user.name, email: user.email, role: user.role }))
     localStorage.removeItem('living_bells_token')
     localStorage.removeItem('living_bells_offline_session')
     localStorage.removeItem('living_bells_user')
