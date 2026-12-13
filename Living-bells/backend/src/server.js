@@ -1015,7 +1015,7 @@ app.get('/api/dev/overview', requireDevReady, async (_req, res, next) => {
       prisma.attendance.count(),
       prisma.financialRecord.count(),
       prisma.weeklyReport.count(),
-      prisma.staffInvitation.count({ where: { usedAt: null, expiresAt: { gt: new Date() } } }),
+      prisma.staffInvitation.count({ where: { usedAt: null, expiresAt: { gt: new Date() }, ...(req.user.role === 'DEV' ? {} : { churchId: req.user.churchId }) } }),
       prisma.weeklyReport.findFirst({ orderBy: { reportDate: 'desc' }, select: { reportDate: true, updatedAt: true } }),
     ])
 
