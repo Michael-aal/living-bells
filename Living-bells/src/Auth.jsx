@@ -69,16 +69,17 @@ export default function Auth({ onAuthenticated, onBack, initialMode = 'login', t
       if (mode === 'activate') {
         if (form.password !== form.confirmPassword) throw new Error('Passwords do not match')
         const result = await api.activateChurchApplication({ token: activationToken, password: form.password })
-        setNotice(result.message || 'Account activated. You can now sign in.')
-        setError('')
-        setForm(current => ({ ...current, password: '', confirmPassword: '' }))
+        if (result.user?.email && result.user?.role === 'ADMIN') {
+          localStorage.setItem('living_bells_lock_identity', JSON.stringify({ name: result.user.name, email: result.user.email, role: result.user.role }))
+        }
         window.history.replaceState({}, '', window.location.pathname)
-        setMode('login')
+        onBack?.()
         return
       }
 
       if (mode === 'login') {
         const result = await api.login({ email, password: form.password, flow: 'developer' })
+        if (result.user?.role !== 'DEV') throw new Error('Only developer accounts can use this sign-in. Admin and staff must use the lock screen.')
         if (result.token) localStorage.setItem('living_bells_token', result.token)
         if (result.offline) localStorage.setItem('living_bells_offline_session', '1')
         else localStorage.removeItem('living_bells_offline_session')
@@ -104,10 +105,12 @@ export default function Auth({ onAuthenticated, onBack, initialMode = 'login', t
         inviteCode: form.role === 'STAFF' ? form.inviteCode : undefined,
       })
 
-      localStorage.setItem('living_bells_token', result.token)
+      if (result.user?.role === 'DEV') throw new Error('Developer accounts must use developer sign-in.')
+      localStorage.setItem('living_bells_lock_identity', JSON.stringify({ name: result.user.name, email: result.user.email, role: result.user.role }))
+      localStorage.removeItem('living_bells_token')
       localStorage.removeItem('living_bells_offline_session')
-      localStorage.setItem('living_bells_user', JSON.stringify(result.user))
-      onAuthenticated(result.user)
+      localStorage.removeItem('living_bells_user')
+      onBack?.()
     } catch (err) {
       setError(err.message || 'Authentication failed')
     } finally {
