@@ -8,7 +8,7 @@ import DevDashboard from './DevDashboard'
 import SupportPage from './SupportPage'
 import DevPasswordSetup from './DevPasswordSetup'
 import Auth from './Auth'
-import Landing from './Landing'
+import LockScreen from './LockScreen'
 import ReportingWeekPicker from './ReportingWeekPicker'
 import { api, syncOfflineQueue } from './api'
 import { getQueueForOwner } from './offlineStore'
@@ -277,11 +277,15 @@ function App() {
 
   if (!user) return showAuth
     ? <Auth theme={theme} onToggleTheme={toggleTheme} initialMode={authMode} onAuthenticated={setUser} onBack={() => { setShowAuth(false); setAuthMode('login') }} />
-    : <Landing theme={theme} onToggleTheme={toggleTheme} onSignIn={() => { setAuthMode('login'); setShowAuth(true) }} onRegister={() => { setAuthMode('apply'); setShowAuth(true) }} />
+    : <LockScreen theme={theme} onToggleTheme={toggleTheme} onAuthenticated={setUser}
+        onDeveloperSignIn={() => { setAuthMode('login'); setShowAuth(true) }}
+        onRegisterChurch={() => { setAuthMode('apply'); setShowAuth(true) }}
+        onStaffSetup={() => { setAuthMode('register'); setShowAuth(true) }} />
   if (user.role === 'DEV' && user.mustChangePassword) return <DevPasswordSetup user={user} theme={theme} onToggleTheme={toggleTheme} onCompleted={setUser} onLogout={logout} />
   if (user.role === 'DEV') return <DevDashboard user={user} theme={theme} onToggleTheme={toggleTheme} onLogout={logout} />
 
   function logout() {
+    if (user && user.role !== 'DEV') localStorage.setItem('living_bells_lock_identity', JSON.stringify({ name: user.name, email: user.email, role: user.role }))
     localStorage.removeItem('living_bells_token')
     localStorage.removeItem('living_bells_offline_session')
     localStorage.removeItem('living_bells_user')
@@ -594,7 +598,7 @@ function App() {
         return false
       }
     }} />}
-    {modal === 'invite-staff' && <InviteStaffForm close={() => setModal(null)} onSaved={async invitation => { setStaffInvitations(current => [invitation, ...current]); setStaffCount(current => ({ ...current, pending: current.pending + 1, total: current.total + 1 })); setModal({ type: 'staff-code', invitation }) }} />}
+    {modal === 'invite-staff' && <InviteStaffForm close={() => setModal(null)} onSaved={async invitation => { setStaffInvitations(current => [invitation, ...current]); const [staffData, countData] = await Promise.all([api.staff(), api.staffCount()]); setStaff(staffData || []); setStaffCount(countData || { active: 0, pending: 0, total: 0 }); setModal({ type: 'staff-code', invitation }) }} />}
     {modal?.type === 'staff-code' && <StaffCodeModal invitation={modal.invitation} close={() => setModal(null)} />}
     {modal === 'review' && selectedStaff && <ReviewForm staff={selectedStaff} close={() => setModal(null)} save={saveReview} />}
     {!isAdmin && modal?.type === 'activity-edit' && <ActivityForm initial={modal.record} close={() => setModal(null)} save={updateActivity} />}
@@ -754,6 +758,23 @@ function subtitle(p) { return ({ dashboard: 'A clear view of what is happening a
 
 
 function SettingsPage({ user, churchProfile, onEditProfile, onEditChurch, onLogout }) {
+  const [passwordForm, setPasswordForm] = useState({ currentPassword: '', newPassword: '', confirmPassword: '' })
+  const [passwordNotice, setPasswordNotice] = useState('')
+  const [passwordError, setPasswordError] = useState('')
+  const [passwordSaving, setPasswordSaving] = useState(false)
+  async function changePassword(event) {
+    event.preventDefault()
+    setPasswordNotice(''); setPasswordError('')
+    if (passwordForm.newPassword.length < 8) { setPasswordError('Use at least 8 characters for the new password.'); return }
+    if (passwordForm.newPassword !== passwordForm.confirmPassword) { setPasswordError('The new passwords do not match.'); return }
+    setPasswordSaving(true)
+    try {
+      await api.changePassword({ currentPassword: passwordForm.currentPassword, newPassword: passwordForm.newPassword })
+      setPasswordForm({ currentPassword: '', newPassword: '', confirmPassword: '' })
+      setPasswordNotice('Your password has been changed successfully.')
+    } catch (error) { setPasswordError(error.message || 'Could not change password.') }
+    finally { setPasswordSaving(false) }
+  }
   return <div className="settings-layout">
     {user.role === 'ADMIN' && <section className="card full church-settings-card">
       <div className="card-head"><div><span className="eyebrow">Church identity</span><h2>{churchProfile?.name || 'Church profile'}</h2><p className="card-subtitle">Your church name and logo appear across your workspace. Living Bells remains the platform brand.</p></div></div>
@@ -779,6 +800,17 @@ function SettingsPage({ user, churchProfile, onEditProfile, onEditChurch, onLogo
         <button type="button" className="secondary" onClick={onEditProfile}>Edit profile</button>
         <button type="button" className="primary" onClick={onLogout}>Log out</button>
       </div>
+    </section>
+    <section className="card full">
+      <div className="card-head"><div><span className="eyebrow">Security</span><h2>Change password</h2><p className="card-subtitle">Update the password you use to unlock this workspace.</p></div></div>
+      <form className="settings-password-form" onSubmit={changePassword}>
+        <label>Current password<input type="password" autoComplete="current-password" value={passwordForm.currentPassword} onChange={event => setPasswordForm(current => ({ ...current, currentPassword: event.target.value }))} required /></label>
+        <label>New password<input type="password" minLength="8" autoComplete="new-password" value={passwordForm.newPassword} onChange={event => setPasswordForm(current => ({ ...current, newPassword: event.target.value }))} required /></label>
+        <label>Confirm new password<input type="password" minLength="8" autoComplete="new-password" value={passwordForm.confirmPassword} onChange={event => setPasswordForm(current => ({ ...current, confirmPassword: event.target.value }))} required /></label>
+        {passwordError && <p className="auth-error" role="alert">{passwordError}</p>}
+        {passwordNotice && <p className="auth-notice" role="status">{passwordNotice}</p>}
+        <button type="submit" className="primary" disabled={passwordSaving}>{passwordSaving ? 'Updating…' : 'Update password'}</button>
+      </form>
     </section>
   </div>
 }
@@ -856,7 +888,7 @@ function StaffPage({ staff, invitations = [], staffCount = { active: 0, pending:
 }
 
 function InviteStaffForm({ close, onSaved }) {
-  const [form, setForm] = useState({ name: '', email: '', department: 'Secretary', position: '' })
+  const [form, setForm] = useState({ name: '', email: '', department: 'Secretary', position: '', initialPassword: '' })
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const set = (key, value) => setForm(current => ({ ...current, [key]: value }))
@@ -870,20 +902,21 @@ function InviteStaffForm({ close, onSaved }) {
   }
 
   return <Modal title="Invite staff" close={close}>
-    <p className="review-intro">Create a one-time invitation. The staff member will use the code to set their own password.</p>
+    <p className="review-intro">Create the staff account with their email and an initial password. They can change it later in Settings.</p>
     {error && <div className="auth-error">{error}</div>}
     <label>Full name<input value={form.name} onChange={e => set('name', e.target.value)} required /></label>
     <label>Email<input type="email" value={form.email} onChange={e => set('email', e.target.value)} required /></label>
     <label>Department<select value={form.department} onChange={e => set('department', e.target.value)}>{['Media', 'Technical', 'Security', 'Secretary', 'Others'].map(item => <option key={item}>{item}</option>)}</select></label>
     <label>Position<input value={form.position} onChange={e => set('position', e.target.value)} placeholder="e.g. Media Coordinator" required /></label>
-    <button className="primary wide" disabled={saving || form.name.trim().length < 2 || !form.email.includes('@') || form.position.trim().length < 2} onClick={submit}>{saving ? 'Creating…' : 'Create invitation'}</button>
+    <label>Initial password<input type="password" minLength="8" autoComplete="new-password" value={form.initialPassword} onChange={e => set('initialPassword', e.target.value)} required /></label>
+    <button className="primary wide" disabled={saving || form.name.trim().length < 2 || !form.email.includes('@') || form.position.trim().length < 2 || form.initialPassword.length < 8} onClick={submit}>{saving ? 'Creating…' : 'Create staff account'}</button>
   </Modal>
 }
 
 function StaffCodeModal({ invitation, close }) {
   return <Modal title="Invitation created" close={close}>
-    <p className="review-intro">Give this code to <b>{invitation.name}</b>. They will use it to load their assigned details and create their password.</p>
-    <div className="staff-code-box"><span className="eyebrow">One-time code</span><strong>{invitation.code}</strong><small>{invitation.department} · {invitation.position} · Expires {formatDate(invitation.expiresAt)}</small></div>
+    <p className="review-intro">The account for <b>{invitation.name}</b> has been created. Share the email address and the initial password you entered with them privately. They can unlock the staff workspace and change their password in Settings.</p>
+    <div className="staff-code-box"><span className="eyebrow">Staff account</span><strong>{invitation.email}</strong><small>{invitation.department} · {invitation.position}</small></div>
     <button className="primary wide" onClick={close}>Done</button>
   </Modal>
 }
