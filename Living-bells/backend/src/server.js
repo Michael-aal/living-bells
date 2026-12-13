@@ -782,7 +782,7 @@ app.get('/api/dev/users', requireDevReady, async (_req, res, next) => {
     const users = await prisma.user.findMany({
       orderBy: { createdAt: 'asc' },
       select: {
-        id: true, name: true, email: true, role: true, department: true,
+        id: true, name: true, email: true, role: true, churchId: true, department: true,
         position: true, isActive: true, createdAt: true,
       },
     })
