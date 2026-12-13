@@ -859,7 +859,7 @@ function StaffPage({ staff, invitations = [], staffCount = { active: 0, pending:
     </section>
 
     <section className="card full">
-      <div className="card-head"><div><span className="eyebrow">Onboarding</span><h2>Staff invitations</h2><p className="card-subtitle">Admin creates the invitation; the staff member uses the code to set their own password.</p></div></div>
+      <div className="card-head"><div><span className="eyebrow">Onboarding</span><h2>Staff invitations</h2><p className="card-subtitle">Admin creates the staff account with an initial password. Staff can change it later from Settings.</p></div></div>
       <div className="table-wrap"><table><thead><tr><th>Name</th><th>Email</th><th>Department</th><th>Position</th><th>Status</th><th>Expires</th></tr></thead><tbody>{invitations.map(item => <tr key={item.id}><td><b>{item.name}</b></td><td>{item.email}</td><td>{item.department}</td><td>{item.position || '—'}</td><td><span className="pill">{item.status || 'Unused'}</span></td><td>{formatDate(item.expiresAt)}</td></tr>)}</tbody></table>{!invitations.length && <p>No staff invitations created yet.</p>}</div>
     </section>
 
@@ -914,7 +914,7 @@ function InviteStaffForm({ close, onSaved }) {
 }
 
 function StaffCodeModal({ invitation, close }) {
-  return <Modal title="Invitation created" close={close}>
+  return <Modal title="Staff account created" close={close}>
     <p className="review-intro">The account for <b>{invitation.name}</b> has been created. Share the email address and the initial password you entered with them privately. They can unlock the staff workspace and change their password in Settings.</p>
     <div className="staff-code-box"><span className="eyebrow">Staff account</span><strong>{invitation.email}</strong><small>{invitation.department} · {invitation.position}</small></div>
     <button className="primary wide" onClick={close}>Done</button>
