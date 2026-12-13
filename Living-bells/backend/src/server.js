@@ -161,7 +161,7 @@ app.get('/api/auth/staff-invitation', async (req, res, next) => {
     const code = String(req.query.code || '').trim().toUpperCase()
     if (!code) return res.status(400).json({ message: 'Staff code is required' })
 
-    const codeHash = crypto.createHash('sha256').update(`${user.id}:${code}`).digest('hex')
+    const codeHash = crypto.createHash('sha256').update(code).digest('hex')
     const invitation = await prisma.staffInvitation.findFirst({
       where: { codeHash, usedAt: null, expiresAt: { gt: new Date() } },
       select: { id: true, expiresAt: true },
@@ -366,7 +366,7 @@ app.post('/api/auth/dev-recovery/request', async (req, res, next) => {
     // Keep the response identical for unknown, inactive and non-developer accounts.
     if (user?.role === 'DEV' && user.isActive && RESEND_API_KEY && RESEND_FROM_EMAIL) {
       const code = String(crypto.randomInt(0, 1000000)).padStart(6, '0')
-      const codeHash = crypto.createHash('sha256').update(code).digest('hex')
+      const codeHash = crypto.createHash('sha256').update(`${user.id}:${code}`).digest('hex')
       const expiresAt = new Date(Date.now() + 10 * 60 * 1000)
       await prisma.user.update({
         where: { id: user.id },
