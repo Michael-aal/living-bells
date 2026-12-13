@@ -237,28 +237,39 @@ app.post('/api/auth/register', async (req, res, next) => {
     }
 
     const passwordHash = await bcrypt.hash(String(password), 12)
-    const user = await prisma.user.create({
-      data: {
-        name: registrationName,
-        email: registrationEmail,
-        passwordHash,
-        role: normalizedRole,
-        department: normalizedRole === 'STAFF' ? department : null,
-        position: normalizedRole === 'STAFF' ? position : null,
-        churchId: invitation.churchId,
-        emailVerifiedAt: new Date(),
-      },
-    })
+    let user
+    try {
+      user = await prisma.$transaction(async tx => {
+        if (invitation) {
+          const consumed = await tx.staffInvitation.updateMany({
+            where: { id: invitation.id, usedAt: null, expiresAt: { gt: new Date() } },
+            data: { usedAt: new Date() },
+          })
+          if (consumed.count !== 1) {
+            const error = new Error('This staff code has expired or has already been used')
+            error.code = 'STAFF_INVITATION_UNAVAILABLE'
+            throw error
+          }
+        }
 
-    if (invitation) {
-      const consumed = await prisma.staffInvitation.updateMany({
-        where: { id: invitation.id, usedAt: null, expiresAt: { gt: new Date() } },
-        data: { usedAt: new Date() },
+        return tx.user.create({
+          data: {
+            name: registrationName,
+            email: registrationEmail,
+            passwordHash,
+            role: normalizedRole,
+            department: normalizedRole === 'STAFF' ? department : null,
+            position: normalizedRole === 'STAFF' ? position : null,
+            churchId: invitation.churchId,
+            emailVerifiedAt: new Date(),
+          },
+        })
       })
-      if (consumed.count !== 1) {
-        await prisma.user.delete({ where: { id: user.id } })
-        return res.status(409).json({ message: 'This staff code has expired or has already been used' })
+    } catch (error) {
+      if (error?.code === 'STAFF_INVITATION_UNAVAILABLE') {
+        return res.status(409).json({ message: error.message })
       }
+      throw error
     }
 
     const safeUser = {
@@ -1496,7 +1507,7 @@ app.delete('/api/finances/:id', requireStaff, async (req, res, next) => {
 
 app.post('/api/admin/staff/invitations', requireAdmin, async (req, res, next) => {
   try {
-    const code = crypto.randomBytes(6).toString('hex').toUpperCase()
+    const code = crypto.randomBytes(8).toString('hex').toUpperCase()
     const codeHash = crypto.createHash('sha256').update(code).digest('hex')
     const expiresAt = new Date(Date.now() + 10 * 60 * 1000)
 
