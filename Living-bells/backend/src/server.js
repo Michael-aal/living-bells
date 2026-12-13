@@ -103,6 +103,10 @@ async function authenticate(req, res, next) {
     const user = await prisma.user.findUnique({ where: { id: Number(claims.sub) }, select: { id: true, name: true, email: true, role: true, churchId: true, isActive: true } })
     if (!user || !user.isActive) return res.status(401).json({ message: 'Account is inactive or no longer exists' })
     if (user.role !== 'DEV' && !user.churchId) return res.status(403).json({ message: 'This account is not assigned to a church. Contact support.' })
+    if (user.role !== 'DEV') {
+      const church = await prisma.church.findUnique({ where: { id: user.churchId }, select: { isActive: true } })
+      if (!church || !church.isActive) return res.status(403).json({ message: 'This church is currently inactive. Staff access will return when the church administrator is reactivated.' })
+    }
     req.user = { ...claims, sub: user.id, name: user.name, email: user.email, role: user.role, churchId: user.churchId }
     tenantContext.run({ churchId: user.churchId, role: user.role }, next)
   } catch (error) {
@@ -303,6 +307,11 @@ app.post('/api/auth/login', async (req, res, next) => {
     const user = await prisma.user.findUnique({ where: { email } })
     if (!user) return res.status(401).json({ message: 'Invalid email or password' })
     if (!user.isActive) return res.status(401).json({ message: 'This account is inactive. Contact your administrator.' })
+    if (user.role !== 'DEV') {
+      if (!user.churchId) return res.status(403).json({ message: 'This account is not assigned to a church. Contact support.' })
+      const church = await prisma.church.findUnique({ where: { id: user.churchId }, select: { isActive: true } })
+      if (!church || !church.isActive) return res.status(403).json({ message: 'This church is currently inactive. Staff access will return when the church administrator is reactivated.' })
+    }
 
     // A Developer's initial credential is the server-side DEV_ADMIN_PASSWORD.
     // Other accounts, and Developers after their initial password change, use bcrypt.
@@ -744,25 +753,57 @@ app.post('/api/dev/admins', requireDevReady, async (req, res, next) => {
   } catch (error) { next(error) }
 })
 
+app.patch('/api/dev/admins/:id/status', requireDevReady, async (req, res, next) => {
+  try {
+    const id = Number(req.params.id)
+    const isActive = req.body?.isActive
+    if (!Number.isInteger(id) || id < 1 || typeof isActive !== 'boolean') {
+      return res.status(400).json({ message: 'A valid administrator id and active status are required.' })
+    }
+    const admin = await prisma.user.findFirst({
+      where: { id, role: 'ADMIN', deletedAt: null },
+      select: { id: true, churchId: true, isActive: true },
+    })
+    if (!admin) return res.status(404).json({ message: 'Administrator account not found.' })
+    if (!admin.churchId) return res.status(409).json({ message: 'This administrator has no church ownership assignment.' })
+    await prisma.$transaction(async tx => {
+      const church = await tx.church.findUnique({ where: { id: admin.churchId }, select: { id: true } })
+      if (!church) throw new Error('The administrator church could not be found.')
+      await tx.user.update({ where: { id }, data: { isActive } })
+      await tx.church.update({ where: { id: admin.churchId }, data: { isActive } })
+    })
+    res.json({
+      message: isActive
+        ? 'Administrator reactivated. The church is active again and eligible staff can sign in.'
+        : 'Administrator deactivated. The church and all staff access are now suspended; records are preserved.',
+      isActive,
+      churchId: admin.churchId,
+    })
+  } catch (error) { next(error) }
+})
+
 app.delete('/api/dev/admins/:id', requireDevReady, async (req, res, next) => {
   try {
     const id = Number(req.params.id)
     if (!Number.isInteger(id) || id < 1) return res.status(400).json({ message: 'Invalid administrator id' })
-    const admin = await prisma.user.findFirst({ where: { id, role: 'ADMIN', deletedAt: null }, select: { id: true } })
+    const admin = await prisma.user.findFirst({ where: { id, role: 'ADMIN', deletedAt: null }, select: { id: true, churchId: true } })
     if (!admin) return res.status(404).json({ message: 'Administrator account not found' })
     const replacementEmail = `deleted-admin-${id}-${Date.now()}@deleted.invalid`
     const randomPasswordHash = await bcrypt.hash(crypto.randomBytes(48).toString('hex'), 12)
-    await prisma.user.update({
-      where: { id },
-      data: {
-        name: 'Deleted administrator',
-        email: replacementEmail,
-        passwordHash: randomPasswordHash,
-        isActive: false,
-        deletedAt: new Date(),
-      },
+    await prisma.$transaction(async tx => {
+      await tx.user.update({
+        where: { id },
+        data: {
+          name: 'Deleted administrator',
+          email: replacementEmail,
+          passwordHash: randomPasswordHash,
+          isActive: false,
+          deletedAt: new Date(),
+        },
+      })
+      if (admin.churchId) await tx.church.update({ where: { id: admin.churchId }, data: { isActive: false } })
     })
-    res.json({ message: 'Administrator account deleted and access permanently revoked. Historical records were retained.' })
+    res.json({ message: 'Administrator account deleted. Its church and staff access are deactivated; church records and staff accounts are preserved.' })
   } catch (error) {
     next(error)
   }
