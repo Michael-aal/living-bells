@@ -116,12 +116,14 @@ async function authenticate(req, res, next) {
     const claims = jwt.verify(token, JWT_SECRET)
     const user = await prisma.user.findUnique({ where: { id: Number(claims.sub) }, select: { id: true, name: true, email: true, role: true, churchId: true, isActive: true } })
     if (!user || !user.isActive) return res.status(401).json({ message: 'Account is inactive or no longer exists' })
-    if (user.role !== 'DEV' && !user.churchId) return res.status(403).json({ message: 'This account is not assigned to a church. Contact support.' })
-    if (user.role !== 'DEV') {
+    const adminNeedsChurchSetup = user.role === 'ADMIN' && !user.churchId
+    if (user.role !== 'DEV' && !user.churchId && !adminNeedsChurchSetup) return res.status(403).json({ message: 'This account is not assigned to a church. Contact support.' })
+    if (adminNeedsChurchSetup && !['/api/church/onboarding', '/api/auth/me'].includes(req.path)) return res.status(403).json({ message: 'Complete your Church & Admin Registration before accessing the dashboard.', code: 'CHURCH_SETUP_REQUIRED' })
+    if (user.role !== 'DEV' && user.churchId) {
       const church = await prisma.church.findUnique({ where: { id: user.churchId }, select: { isActive: true } })
       if (!church || !church.isActive) return res.status(403).json({ message: 'This church is currently inactive. Staff access will return when the church administrator is reactivated.' })
     }
-    req.user = { ...claims, sub: user.id, name: user.name, email: user.email, role: user.role, churchId: user.churchId }
+    req.user = { ...claims, sub: user.id, name: user.name, email: user.email, role: user.role, churchId: user.churchId, setupRequired: adminNeedsChurchSetup }
     tenantContext.run({ churchId: user.churchId, role: user.role }, next)
   } catch (error) {
     if (error?.name === 'JsonWebTokenError' || error?.name === 'TokenExpiredError') return res.status(401).json({ message: 'Invalid or expired token' })
@@ -237,7 +239,7 @@ app.post('/api/auth/register', async (req, res, next) => {
       const code = String(inviteCode || '').trim().toUpperCase()
       if (!code) return res.status(400).json({ message: 'A staff code is required' })
 
-      const codeHash = crypto.createHash('sha256').update(`${user.id}:${code}`).digest('hex')
+      const codeHash = crypto.createHash('sha256').update(code).digest('hex')
       invitation = await prisma.staffInvitation.findFirst({
         where: { codeHash, usedAt: null, expiresAt: { gt: new Date() } },
         orderBy: { createdAt: 'desc' },
@@ -324,8 +326,9 @@ app.post('/api/auth/login', async (req, res, next) => {
     const user = await prisma.user.findUnique({ where: { email } })
     if (!user) return res.status(401).json({ message: 'Invalid email or password' })
     if (!user.isActive) return res.status(401).json({ message: 'This account is inactive. Contact your administrator.' })
-    if (user.role !== 'DEV') {
-      if (!user.churchId) return res.status(403).json({ message: 'This account is not assigned to a church. Contact support.' })
+    const adminNeedsChurchSetup = user.role === 'ADMIN' && !user.churchId
+    if (user.role !== 'DEV' && !user.churchId && !adminNeedsChurchSetup) return res.status(403).json({ message: 'This account is not assigned to a church. Contact support.' })
+    if (user.role !== 'DEV' && user.churchId) {
       const church = await prisma.church.findUnique({ where: { id: user.churchId }, select: { isActive: true } })
       if (!church || !church.isActive) return res.status(403).json({ message: 'This church is currently inactive. Staff access will return when the church administrator is reactivated.' })
     }
@@ -368,6 +371,8 @@ app.post('/api/auth/login', async (req, res, next) => {
         department: user.department,
         position: user.position,
         isActive: user.isActive,
+        churchId: user.churchId,
+        setupRequired: user.role === 'ADMIN' && !user.churchId,
         emailVerified: true,
         mustChangePassword: Boolean(user.mustChangePassword),
       },
@@ -495,6 +500,32 @@ app.post('/api/auth/dev-recover', async (req, res, next) => {
 })
 
 
+app.post('/api/church/onboarding', authenticate, async (req, res, next) => {
+  try {
+    if (req.user.role !== 'ADMIN') return res.status(403).json({ message: 'Only the church administrator can complete church registration.' })
+    if (req.user.churchId) return res.status(409).json({ message: 'This administrator already owns a registered church.' })
+    const name = String(req.body?.name || '').trim()
+    const denomination = String(req.body?.denomination || '').trim()
+    const address = String(req.body?.address || '').trim()
+    const contactEmail = String(req.body?.contactEmail || req.user.email || '').trim().toLowerCase()
+    const phone = String(req.body?.phone || '').trim()
+    if (name.length < 2 || name.length > 120) return res.status(400).json({ message: 'Church name must be between 2 and 120 characters.' })
+    if (denomination.length > 120 || address.length > 240 || phone.length > 40) return res.status(400).json({ message: 'One or more church details are too long.' })
+    if (contactEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contactEmail)) return res.status(400).json({ message: 'Enter a valid church contact email.' })
+    const result = await prisma.$transaction(async tx => {
+      const admin = await tx.user.findFirst({ where: { id: Number(req.user.sub), role: 'ADMIN', churchId: null, isActive: true, deletedAt: null }, select: { id: true, email: true } })
+      if (!admin) { const error = new Error('Church registration has already been completed or this account is unavailable.'); error.code = 'CHURCH_SETUP_CONFLICT'; throw error }
+      const church = await tx.church.create({ data: { name, denomination: denomination || null, address: address || null, contactEmail: contactEmail || admin.email, phone: phone || null, isActive: true } })
+      const updatedAdmin = await tx.user.update({ where: { id: admin.id }, data: { churchId: church.id }, select: { id: true, name: true, email: true, role: true, churchId: true, isActive: true } })
+      return { church, admin: updatedAdmin }
+    })
+    res.status(201).json({ message: 'Church registration completed.', church: result.church, user: { ...result.admin, setupRequired: false, emailVerified: true } })
+  } catch (error) {
+    if (error?.code === 'CHURCH_SETUP_CONFLICT') return res.status(409).json({ message: error.message })
+    next(error)
+  }
+})
+
 app.get('/api/church/profile', authenticate, async (req, res, next) => {
   try {
     if (!req.user.churchId) return res.status(403).json({ message: 'This account is not assigned to a church.' })
@@ -535,10 +566,10 @@ app.get('/api/auth/me', authenticate, async (req, res, next) => {
   try {
     const user = await prisma.user.findUnique({
       where: { id: Number(req.user.sub) },
-      select: { id: true, name: true, email: true, role: true, department: true, mustChangePassword: true },
+      select: { id: true, name: true, email: true, role: true, department: true, mustChangePassword: true, churchId: true },
     })
     if (!user) return res.status(401).json({ message: 'User account not found' })
-    res.json({ ...user, emailVerified: true })
+    res.json({ ...user, setupRequired: user.role === 'ADMIN' && !user.churchId, emailVerified: true })
   } catch (error) {
     next(error)
   }
@@ -839,19 +870,14 @@ app.post('/api/dev/admins', requireDevReady, async (req, res, next) => {
     const name = String(req.body?.name || '').trim()
     const email = String(req.body?.email || '').trim().toLowerCase()
     const password = String(req.body?.password || '')
-    const churchId = Number(req.body?.churchId)
-    if (name.length < 2 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || password.length < 8 || !Number.isInteger(churchId)) {
-      return res.status(400).json({ message: 'Name, valid email, church and a password of at least 8 characters are required' })
-    }
-    const church = await prisma.church.findUnique({ where: { id: churchId }, select: { id: true, isActive: true } })
-    if (!church || !church.isActive) return res.status(404).json({ message: 'Select an active church' })
+    if (name.length < 2 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || password.length < 8) return res.status(400).json({ message: 'Administrator name, valid email and a password of at least 8 characters are required.' })
     if (await prisma.user.findUnique({ where: { email }, select: { id: true } })) return res.status(409).json({ message: 'An account with this email already exists' })
     const passwordHash = await bcrypt.hash(password, 12)
     const admin = await prisma.user.create({
-      data: { name, email, passwordHash, role: 'ADMIN', churchId, emailVerifiedAt: new Date(), isActive: true },
+      data: { name, email, passwordHash, role: 'ADMIN', churchId: null, emailVerifiedAt: new Date(), isActive: true },
       select: { id: true, name: true, email: true, role: true, churchId: true, isActive: true, createdAt: true },
     })
-    res.status(201).json(admin)
+    res.status(201).json({ ...admin, setupRequired: true, message: 'Admin credentials created. Church registration is required on first login.' })
   } catch (error) { next(error) }
 })
 
