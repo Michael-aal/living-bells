@@ -437,7 +437,10 @@ app.post('/api/auth/dev-recovery/confirm', async (req, res, next) => {
       token: signToken(updated),
       user: { id: updated.id, name: updated.name, email: updated.email, role: updated.role, emailVerified: true, mustChangePassword: false },
     })
-  } catch (error) { next(error) }
+  } catch (error) {
+    if (error?.code === 'DEV_RECOVERY_UNAVAILABLE') return res.status(403).json({ message: error.message })
+    next(error)
+  }
 })
 
 app.post('/api/auth/dev-recover', async (req, res, next) => {
