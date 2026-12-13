@@ -21,6 +21,20 @@ const RESEND_FROM_EMAIL = String(process.env.RESEND_FROM_EMAIL || '').trim()
 const APP_BASE_URL = String(process.env.APP_BASE_URL || 'https://living-bells.vercel.app').replace(/\/$/, '')
 const IS_PRODUCTION = process.env.NODE_ENV === 'production' || Boolean(process.env.RENDER_SERVICE_ID)
 
+const devRecoveryRequestWindows = new Map()
+const devRecoveryAttemptWindows = new Map()
+function allowRecoveryAction(store, key, limit, windowMs) {
+  const now = Date.now()
+  const current = store.get(key)
+  if (!current || now - current.startedAt >= windowMs) {
+    store.set(key, { startedAt: now, count: 1 })
+    return true
+  }
+  if (current.count >= limit) return false
+  current.count += 1
+  return true
+}
+
 function escapeEmailHtml(value) {
   return String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char])
 }
@@ -147,7 +161,7 @@ app.get('/api/auth/staff-invitation', async (req, res, next) => {
     const code = String(req.query.code || '').trim().toUpperCase()
     if (!code) return res.status(400).json({ message: 'Staff code is required' })
 
-    const codeHash = crypto.createHash('sha256').update(code).digest('hex')
+    const codeHash = crypto.createHash('sha256').update(`${user.id}:${code}`).digest('hex')
     const invitation = await prisma.staffInvitation.findFirst({
       where: { codeHash, usedAt: null, expiresAt: { gt: new Date() } },
       select: { id: true, expiresAt: true },
@@ -344,6 +358,10 @@ app.post('/api/auth/dev-recovery/request', async (req, res, next) => {
       return res.status(400).json({ message: 'Enter a valid developer email address.' })
     }
 
+    const rateKey = `${req.ip || 'unknown'}:${email}`
+    if (!allowRecoveryAction(devRecoveryRequestWindows, rateKey, 3, 15 * 60 * 1000)) {
+      return res.status(429).json({ message: 'Too many recovery requests. Please wait 15 minutes before trying again.' })
+    }
     const user = await prisma.user.findUnique({ where: { email }, select: { id: true, email: true, role: true, isActive: true } })
     // Keep the response identical for unknown, inactive and non-developer accounts.
     if (user?.role === 'DEV' && user.isActive && RESEND_API_KEY && RESEND_FROM_EMAIL) {
@@ -354,12 +372,13 @@ app.post('/api/auth/dev-recovery/request', async (req, res, next) => {
         where: { id: user.id },
         data: { resetTokenHash: codeHash, resetTokenExpiresAt: expiresAt },
       })
-      const sent = await sendPlatformEmail({
+      let sent = false
+      try { sent = await sendPlatformEmail({
         to: user.email,
         subject: 'Your Living Bells developer recovery code',
         text: `Your Living Bells developer recovery code is ${code}. It expires in 10 minutes and can be used once. If you did not request this, ignore this email.`,
         html: `<p>Your Living Bells developer recovery code is:</p><p style="font-size:28px;font-weight:700;letter-spacing:6px">${code}</p><p>It expires in 10 minutes and can be used once. If you did not request this, ignore this email.</p>`,
-      })
+      }) } catch { sent = false }
       if (!sent) {
         await prisma.user.update({ where: { id: user.id }, data: { resetTokenHash: null, resetTokenExpiresAt: null } })
       }
@@ -381,7 +400,11 @@ app.post('/api/auth/dev-recovery/confirm', async (req, res, next) => {
     if (!user || user.role !== 'DEV' || !user.isActive || !user.resetTokenHash || !user.resetTokenExpiresAt || user.resetTokenExpiresAt <= new Date()) {
       return res.status(403).json({ message: 'The recovery code is invalid or expired. Request a new code.' })
     }
-    const suppliedHash = crypto.createHash('sha256').update(code).digest()
+    const attemptKey = `${req.ip || 'unknown'}:${user.id}`
+    if (!allowRecoveryAction(devRecoveryAttemptWindows, attemptKey, 5, 10 * 60 * 1000)) {
+      return res.status(429).json({ message: 'Too many incorrect recovery attempts. Request a new code later.' })
+    }
+    const suppliedHash = crypto.createHash('sha256').update(`${user.id}:${code}`).digest()
     const storedHash = Buffer.from(user.resetTokenHash, 'hex')
     if (storedHash.length !== suppliedHash.length || !crypto.timingSafeEqual(storedHash, suppliedHash)) {
       return res.status(403).json({ message: 'The recovery code is invalid or expired. Request a new code.' })
