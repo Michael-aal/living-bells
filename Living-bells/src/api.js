@@ -179,6 +179,7 @@ export const api = {
     }
   },
   me: () => apiRequest('/api/auth/me'),
+  changePassword: payload => apiRequest('/api/auth/password', { method: 'PATCH', body: JSON.stringify(payload) }),
   devOverview: () => apiRequest('/api/dev/overview'),
   changeDevPassword: payload => apiRequest('/api/dev/security/password', { method: 'PATCH', body: JSON.stringify(payload) }),
   completeDevPasswordSetup: payload => apiRequest('/api/dev/security/initial-password', { method: 'POST', body: JSON.stringify(payload) }),

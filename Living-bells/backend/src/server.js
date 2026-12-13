@@ -283,7 +283,10 @@ app.post('/api/auth/login', async (req, res, next) => {
     if (!user || !(await bcrypt.compare(password, user.passwordHash))) {
       return res.status(401).json({ message: 'Invalid email or password' })
     }
-    if (!user.isActive) return res.status(401).json({ message: 'This staff account is inactive. Contact an admin.' })
+    if (!user.isActive) return res.status(401).json({ message: 'This account is inactive. Contact your administrator.' })
+    const flow = String(req.body?.flow || '')
+    if (user.role === 'DEV' && flow !== 'developer') return res.status(403).json({ message: 'Developer accounts must use the normal developer sign-in.' })
+    if (user.role !== 'DEV' && flow !== 'lockscreen') return res.status(403).json({ message: 'Admin and staff accounts must use the Living Bells lock screen.' })
 
     res.json({
       token: signToken(user),
@@ -609,6 +612,21 @@ app.get('/api/notifications', async (req, res, next) => {
   try {
     const notifications = await prisma.notification.findMany({ where: { userId: currentUserId(req) }, orderBy: { createdAt: 'desc' }, take: 50 })
     res.json(notifications)
+  } catch (error) { next(error) }
+})
+
+app.patch('/api/auth/password', async (req, res, next) => {
+  try {
+    if (req.user?.role === 'DEV') return res.status(403).json({ message: 'Developer passwords are managed in Developer Console.' })
+    const currentPassword = String(req.body?.currentPassword || '')
+    const newPassword = String(req.body?.newPassword || '')
+    if (newPassword.length < 8) return res.status(400).json({ message: 'New password must be at least 8 characters.' })
+    const user = await prisma.user.findUnique({ where: { id: currentUserId(req) } })
+    if (!user || !user.isActive) return res.status(401).json({ message: 'Account is unavailable.' })
+    if (!(await bcrypt.compare(currentPassword, user.passwordHash))) return res.status(401).json({ message: 'Current password is incorrect.' })
+    const passwordHash = await bcrypt.hash(newPassword, 12)
+    await prisma.user.update({ where: { id: user.id }, data: { passwordHash } })
+    res.json({ message: 'Password changed successfully.' })
   } catch (error) { next(error) }
 })
 
@@ -1409,28 +1427,28 @@ app.post('/api/admin/staff/invitations', requireAdmin, async (req, res, next) =>
     const email = String(req.body.email || '').trim().toLowerCase()
     const department = String(req.body.department || '').trim()
     const position = String(req.body.position || '').trim()
+    const initialPassword = String(req.body.initialPassword || '')
     const allowedDepartments = ['Media', 'Technical', 'Security', 'Secretary', 'Others']
 
-    if (name.length < 2 || !email || !email.includes('@') || !allowedDepartments.includes(department) || position.length < 2) {
-      return res.status(400).json({ message: 'Name, valid email, department and position are required' })
+    if (req.user?.role !== 'ADMIN') return res.status(403).json({ message: 'Only the church administrator can create staff accounts.' })
+    if (name.length < 2 || !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email) || !allowedDepartments.includes(department) || position.length < 2 || initialPassword.length < 8) {
+      return res.status(400).json({ message: 'Name, valid email, department, position and an initial password of at least 8 characters are required.' })
     }
     if (await prisma.user.findUnique({ where: { email }, select: { id: true } })) {
       return res.status(409).json({ message: 'An account with this email already exists' })
     }
 
-    const code = crypto.randomBytes(5).toString('hex').toUpperCase()
-    const codeHash = crypto.createHash('sha256').update(code).digest('hex')
+    const passwordHash = await bcrypt.hash(initialPassword, 12)
+    const codeHash = crypto.createHash('sha256').update(crypto.randomBytes(32)).digest('hex')
     const expiresAt = new Date(Date.now() + 48 * 60 * 60 * 1000)
-
     await prisma.staffInvitation.updateMany({ where: { email, usedAt: null }, data: { expiresAt: new Date() } })
-
-    const invitation = await prisma.staffInvitation.create({
-      data: { name, email, department, position, codeHash, invitedById: currentUserId(req), churchId: req.user.churchId, expiresAt },
+    const invitation = await prisma.$transaction(async tx => {
+      await tx.user.create({ data: { name, email, passwordHash, role: 'STAFF', department, position, churchId: req.user.churchId, emailVerifiedAt: new Date(), isActive: true } })
+      return tx.staffInvitation.create({ data: { name, email, department, position, codeHash, invitedById: currentUserId(req), churchId: req.user.churchId, expiresAt, usedAt: new Date() } })
     })
-
     res.status(201).json({
-      message: 'Staff invitation created successfully',
-      invitation: { id: invitation.id, name, email, department, position, code, expiresAt, usedAt: null, status: 'Unused' },
+      message: 'Staff account created successfully. The staff member can change their password after signing in.',
+      invitation: { id: invitation.id, name, email, department, position, expiresAt, usedAt: invitation.usedAt, status: 'Account created' },
     })
   } catch (error) { next(error) }
 })

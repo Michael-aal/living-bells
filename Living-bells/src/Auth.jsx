@@ -69,16 +69,17 @@ export default function Auth({ onAuthenticated, onBack, initialMode = 'login', t
       if (mode === 'activate') {
         if (form.password !== form.confirmPassword) throw new Error('Passwords do not match')
         const result = await api.activateChurchApplication({ token: activationToken, password: form.password })
-        setNotice(result.message || 'Account activated. You can now sign in.')
-        setError('')
-        setForm(current => ({ ...current, password: '', confirmPassword: '' }))
+        if (result.user?.email && result.user?.role === 'ADMIN') {
+          localStorage.setItem('living_bells_lock_identity', JSON.stringify({ name: result.user.name, email: result.user.email, role: result.user.role }))
+        }
         window.history.replaceState({}, '', window.location.pathname)
-        setMode('login')
+        onBack?.()
         return
       }
 
       if (mode === 'login') {
-        const result = await api.login({ email, password: form.password })
+        const result = await api.login({ email, password: form.password, flow: 'developer' })
+        if (result.user?.role !== 'DEV') throw new Error('Only developer accounts can use this sign-in. Admin and staff must use the lock screen.')
         if (result.token) localStorage.setItem('living_bells_token', result.token)
         if (result.offline) localStorage.setItem('living_bells_offline_session', '1')
         else localStorage.removeItem('living_bells_offline_session')
@@ -104,10 +105,12 @@ export default function Auth({ onAuthenticated, onBack, initialMode = 'login', t
         inviteCode: form.role === 'STAFF' ? form.inviteCode : undefined,
       })
 
-      localStorage.setItem('living_bells_token', result.token)
+      if (result.user?.role === 'DEV') throw new Error('Developer accounts must use developer sign-in.')
+      localStorage.setItem('living_bells_lock_identity', JSON.stringify({ name: result.user.name, email: result.user.email, role: result.user.role }))
+      localStorage.removeItem('living_bells_token')
       localStorage.removeItem('living_bells_offline_session')
-      localStorage.setItem('living_bells_user', JSON.stringify(result.user))
-      onAuthenticated(result.user)
+      localStorage.removeItem('living_bells_user')
+      onBack?.()
     } catch (err) {
       setError(err.message || 'Authentication failed')
     } finally {
@@ -126,7 +129,7 @@ export default function Auth({ onAuthenticated, onBack, initialMode = 'login', t
       {onBack && <button type="button" className="auth-back" onClick={onBack}>← Back to website</button>}
       <div className="auth-brand"><span>L</span><div><b>Living Bells</b><small>Church operations</small></div></div>
       <span className="eyebrow">Secure workspace</span>
-      <h1>{isRecovery ? 'Recover developer access' : isApplication ? 'Apply for Living Bells' : isActivation ? 'Activate your church account' : isLogin ? 'Welcome back' : 'Create your staff account'}</h1>
+      <h1>{isRecovery ? 'Recover developer access' : isApplication ? 'Apply for Living Bells' : isActivation ? 'Activate your church account' : isLogin ? 'Developer sign in' : 'Create your staff account'}</h1>
       <p className="auth-subtitle">
         {isRecovery
           ? 'Use the recovery key generated for your developer account. You can view it again from Developer Console → Security.'
@@ -135,7 +138,7 @@ export default function Auth({ onAuthenticated, onBack, initialMode = 'login', t
             : isActivation
               ? 'Choose a password to activate the administrator account for your approved church.'
               : isLogin
-                ? 'Sign in with your email and password.'
+                ? 'Use your developer email and password. Admin and staff accounts unlock from the Living Bells lock screen.'
                 : 'Staff registration uses a code provided by your church admin.'}
       </p>
 
@@ -206,7 +209,7 @@ export default function Auth({ onAuthenticated, onBack, initialMode = 'login', t
         {isRecovery ? <>Remembered your password? <button type="button" onClick={() => { setError(''); setMode('login') }}>Sign in</button></>
           : isApplication ? <>Already have an account? <button type="button" onClick={() => { setError(''); setNotice(''); setApplicationSubmitted(null); setMode('login') }}>Sign in</button></>
             : isActivation ? <>Have an activation problem? <button type="button" onClick={() => { setError(''); setMode('login') }}>Return to sign in</button></>
-              : isLogin ? <>Need a staff account? <button type="button" onClick={() => { setError(''); setMode('register'); setForm(current => ({ ...current, role: 'STAFF' })); setInvitation(null) }}>Register with staff code</button><span> · </span><button type="button" onClick={() => { setError(''); setNotice(''); setApplicationSubmitted(null); setMode('apply') }}>Apply for a church account</button><span> · </span><button type="button" onClick={() => { setError(''); setMode('recovery'); setRecovery(current => ({ ...current, email: form.email })) }}>Forgot developer password?</button></>
+              : isLogin ? <>Developer access only. <button type="button" onClick={() => { setError(''); setMode('recovery'); setRecovery(current => ({ ...current, email: form.email })) }}>Forgot developer password?</button></>
                 : <>Already registered? <button type="button" onClick={() => { setError(''); setMode('login'); setInvitation(null) }}>Sign in</button></>}
       </div>
     </section>
