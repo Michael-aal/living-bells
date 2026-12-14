@@ -88,12 +88,7 @@ export default function Auth({ onAuthenticated, onBack, initialMode = 'login', t
       }
 
       if (mode === 'login') {
-        const result = await api.login({ email, password: form.password, flow: 'developer' })
-        if (result.token) localStorage.setItem('living_bells_token', result.token)
-        if (result.offline) localStorage.setItem('living_bells_offline_session', '1')
-        else localStorage.removeItem('living_bells_offline_session')
-        localStorage.setItem('living_bells_user', JSON.stringify(result.user))
-        onAuthenticated(result.user)
+        onBack?.()
         return
       }
 
@@ -135,7 +130,7 @@ export default function Auth({ onAuthenticated, onBack, initialMode = 'login', t
 
   return <main className="auth-shell"><button type="button" className="theme-toggle auth-theme-toggle" onClick={onToggleTheme} aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} mode`} title={`Switch to ${theme === 'dark' ? 'light' : 'dark'} mode`}><span aria-hidden="true">{theme === 'dark' ? '☀' : '☾'}</span><span className="theme-toggle-label">{theme === 'dark' ? 'Light mode' : 'Dark mode'}</span></button>
     <section className="auth-card">
-      {onBack && <button type="button" className="auth-back" onClick={onBack}>← Back to website</button>}
+      {onBack && <button type="button" className="auth-back" onClick={onBack}>← Back to secure sign-in</button>}
       <div className="auth-brand"><span>L</span><div><b>Living Bells</b><small>Church operations</small></div></div>
       <span className="eyebrow">Secure workspace</span>
       <h1>{isRecovery ? 'Recover developer access' : isApplication ? 'Apply for Living Bells' : isActivation ? 'Activate your church account' : isLogin ? 'Welcome back' : 'Create your staff account'}</h1>
@@ -221,15 +216,15 @@ export default function Auth({ onAuthenticated, onBack, initialMode = 'login', t
         </>}
 
 
-        {(!isRecovery && !isApplication && (isLogin || isActivation || (mode === 'register' && invitation))) && <>
-          {isLogin && <label>Email<input type="email" value={form.email} onChange={e => update('email', e.target.value)} autoComplete="email" required /></label>}
-          <label>Password<input type="password" minLength="8" value={form.password} onChange={e => update('password', e.target.value)} autoComplete={isLogin ? 'current-password' : 'new-password'} required /></label>
-          {(isActivation || mode === 'register') && <label>Confirm password<input type="password" minLength="8" value={form.confirmPassword} onChange={e => update('confirmPassword', e.target.value)} autoComplete="new-password" required /></label>}
+        {isLogin && <div className="auth-lockscreen-notice"><p>All accounts now sign in through the secure role-selection lock screen.</p><button type="button" className="primary auth-submit" onClick={onBack}>Continue to secure sign-in</button></div>}
+
+        {(!isRecovery && !isApplication && (isActivation || (mode === 'register' && invitation))) && <>
+          <label>Password<input type="password" minLength="8" value={form.password} onChange={e => update('password', e.target.value)} autoComplete="new-password" required /></label>
+          {(isActivation || mode === 'register') && <label>Confirm password<input type="password" minLength="8" value={form.confirmPassword} onChange={e => update('confirmPassword', e.target.value)} autoComplete="new-password" required /></label>
         </>}
 
         {isApplication && !applicationSubmitted && <button className="primary auth-submit" disabled={loading}>{loading ? 'Submitting application…' : 'Submit church application'}</button>}
         {isActivation && <button className="primary auth-submit" disabled={loading}>{loading ? 'Activating…' : 'Activate administrator account'}</button>}
-        {isLogin && <button className="primary auth-submit" disabled={loading}>{loading ? 'Please wait...' : 'Sign in'}</button>}
         {isStaffRegistration && invitation && <button className="primary auth-submit" disabled={loading}>{loading ? 'Creating account…' : 'Create account'}</button>}
       </form>
 
