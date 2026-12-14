@@ -358,7 +358,8 @@ function App() {
   if (!user) return showAuth
     ? <Auth theme={theme} onToggleTheme={toggleTheme} initialMode={authMode} onAuthenticated={setUser} onBack={() => { setShowAuth(false); setAuthMode('login') }} />
     : <LockScreen theme={theme} onToggleTheme={toggleTheme} onAuthenticated={setUser}
-        onStaffRegistration={() => { setAuthMode('register'); setShowAuth(true) }} />
+        onStaffRegistration={() => { setAuthMode('register'); setShowAuth(true) }}
+        onDeveloperRecovery={() => { setAuthMode('recovery'); setShowAuth(true) }} />
   if (user.role === 'DEV' && user.mustChangePassword) return <DevPasswordSetup user={user} theme={theme} onToggleTheme={toggleTheme} onCompleted={setUser} onLogout={logout} />
   if (user.role === 'ADMIN' && (user.setupRequired === true || (Object.prototype.hasOwnProperty.call(user, 'churchId') && !user.churchId))) return <ChurchOnboarding user={user} theme={theme} onToggleTheme={toggleTheme} onCompleted={updated => { localStorage.setItem('living_bells_user', JSON.stringify(updated)); setUser(updated) }} onLogout={logout} />
   if (user.role === 'DEV') return <DevDashboard user={user} theme={theme} onToggleTheme={toggleTheme} onLogout={logout} />
