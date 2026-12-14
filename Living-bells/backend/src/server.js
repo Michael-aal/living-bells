@@ -1159,8 +1159,8 @@ app.post('/api/dev/security/deactivate-non-developers', requireDevReady, async (
         data: { isActive: false },
       })
       const invitations = await tx.staffInvitation.updateMany({
-        where: { usedAt: null },
-        data: { usedAt: deactivatedAt },
+        where: { usedAt: null, expiresAt: { gt: deactivatedAt } },
+        data: { expiresAt: deactivatedAt },
       })
       const developers = await tx.user.count({ where: { role: 'DEV', isActive: true, deletedAt: null } })
       const remainingActiveNonDevelopers = await tx.user.count({
