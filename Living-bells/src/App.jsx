@@ -135,6 +135,77 @@ function App() {
   const [staffCount, setStaffCount] = useState({ active: 0, pending: 0, total: 0 })
   const [mobileMoreOpen, setMobileMoreOpen] = useState(false)
   const [churchProfile, setChurchProfile] = useState(null)
+  const [authReady, setAuthReady] = useState(false)
+
+  useEffect(() => {
+    let active = true
+    const clearLocalIdentity = () => {
+      localStorage.removeItem('living_bells_token')
+      localStorage.removeItem('living_bells_offline_session')
+      localStorage.removeItem('living_bells_user')
+    }
+    const cachedUser = (() => { try { return JSON.parse(localStorage.getItem('living_bells_user') || 'null') } catch { return null } })()
+    const token = localStorage.getItem('living_bells_token')
+
+    if (cachedUser?.demo) {
+      setUser(cachedUser)
+      setAuthReady(true)
+    } else if (!navigator.onLine) {
+      if (cachedUser && localStorage.getItem('living_bells_offline_session') === '1') setUser(cachedUser)
+      else { clearLocalIdentity(); setUser(null) }
+      setAuthReady(true)
+    } else if (token) {
+      api.me().then(serverUser => {
+        if (!active) return
+        localStorage.setItem('living_bells_user', JSON.stringify(serverUser))
+        localStorage.removeItem('living_bells_offline_session')
+        setUser(serverUser)
+      }).catch(() => {
+        if (!active) return
+        clearLocalIdentity()
+        setUser(null)
+      }).finally(() => { if (active) setAuthReady(true) })
+    } else {
+      clearLocalIdentity()
+      setUser(null)
+      setAuthReady(true)
+    }
+
+    return () => { active = false }
+  }, [])
+
+  useEffect(() => {
+    const handleExpired = () => {
+      setUser(null)
+      setShowAuth(false)
+      setPage('dashboard')
+      setAttendance([]); setAttendanceOptions([]); setExpenses([]); setFinances([])
+      setWeeklyReports([]); setActivities([]); setStaff([]); setStaffInvitations([])
+      setStaffCount({ active: 0, pending: 0, total: 0 })
+      setSelectedStaff(null); setReviews([]); setChurchProfile(null)
+      setSync('Session expired · sign in again')
+    }
+    const handleOnline = () => {
+      if (localStorage.getItem('living_bells_offline_session') === '1') {
+        localStorage.removeItem('living_bells_offline_session')
+        localStorage.removeItem('living_bells_user')
+        setUser(null)
+        setShowAuth(false)
+        setSync('Connection restored · sign in to verify your account')
+        return
+      }
+      if (localStorage.getItem('living_bells_token')) api.me().then(serverUser => {
+        localStorage.setItem('living_bells_user', JSON.stringify(serverUser))
+        setUser(serverUser)
+      }).catch(() => {})
+    }
+    window.addEventListener('living-bells-session-expired', handleExpired)
+    window.addEventListener('online', handleOnline)
+    return () => {
+      window.removeEventListener('living-bells-session-expired', handleExpired)
+      window.removeEventListener('online', handleOnline)
+    }
+  }, [])
 
   useEffect(() => {
     if (!user) { setChurchProfile(null); return }
@@ -282,10 +353,13 @@ function App() {
     return () => { cancelled = true }
   }, [user, selectedStaff])
 
+  if (!authReady) return <main className="auth-shell"><section className="auth-card"><div className="auth-brand"><span>L</span><div><b>Living Bells</b><small>Church operations</small></div></div><p role="status">Verifying your session…</p></section></main>
+
   if (!user) return showAuth
     ? <Auth theme={theme} onToggleTheme={toggleTheme} initialMode={authMode} onAuthenticated={setUser} onBack={() => { setShowAuth(false); setAuthMode('login') }} />
     : <LockScreen theme={theme} onToggleTheme={toggleTheme} onAuthenticated={setUser}
-        onStaffRegistration={() => { setAuthMode('register'); setShowAuth(true) }} />
+        onStaffRegistration={() => { setAuthMode('register'); setShowAuth(true) }}
+        onDeveloperRecovery={() => { setAuthMode('recovery'); setShowAuth(true) }} />
   if (user.role === 'DEV' && user.mustChangePassword) return <DevPasswordSetup user={user} theme={theme} onToggleTheme={toggleTheme} onCompleted={setUser} onLogout={logout} />
   if (user.role === 'ADMIN' && (user.setupRequired === true || (Object.prototype.hasOwnProperty.call(user, 'churchId') && !user.churchId))) return <ChurchOnboarding user={user} theme={theme} onToggleTheme={toggleTheme} onCompleted={updated => { localStorage.setItem('living_bells_user', JSON.stringify(updated)); setUser(updated) }} onLogout={logout} />
   if (user.role === 'DEV') return <DevDashboard user={user} theme={theme} onToggleTheme={toggleTheme} onLogout={logout} />
