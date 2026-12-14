@@ -69,7 +69,7 @@ export async function apiRequest(path, options = {}) {
     }
 
     if ((!localStorage.getItem('living_bells_token') && !localStorage.getItem('living_bells_offline_session')) || path.startsWith('/api/auth/')) {
-      throw new Error('You are offline. Sign in while online before using offline recording.', { cause: error })
+      throw Object.assign(new Error('You are offline. Sign in while online before using offline recording.', { cause: error }), { networkFailure: true })
     }
 
     const id = await enqueueRequest({
