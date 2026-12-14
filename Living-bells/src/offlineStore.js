@@ -130,3 +130,10 @@ export async function verifyOfflineIdentity(email, password) {
   const verifier = await deriveVerifier(password, base64ToBytes(record.salt))
   return verifier === record.verifier ? record.user : null
 }
+
+
+export function removeOfflineIdentity(email) {
+  const normalized = String(email || '').trim().toLowerCase()
+  if (!normalized) return Promise.resolve()
+  return tx('credentials', 'readwrite', objectStore => objectStore.delete(normalized))
+}
