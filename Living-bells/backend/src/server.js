@@ -21,7 +21,7 @@ const RESEND_FROM_EMAIL = String(process.env.RESEND_FROM_EMAIL || '').trim()
 const APP_BASE_URL = String(process.env.APP_BASE_URL || 'https://living-bells.vercel.app').replace(/\/$/, '')
 const IS_PRODUCTION = process.env.NODE_ENV === 'production' || Boolean(process.env.RENDER_SERVICE_ID)
 // Emergency platform lock: only Developer accounts may authenticate until this is explicitly lifted.
-const DEVELOPER_ONLY_MODE = true
+const DEVELOPER_ONLY_MODE = false
 
 const devRecoveryRequestWindows = new Map()
 const devRecoveryAttemptWindows = new Map()
@@ -470,14 +470,7 @@ app.post('/api/auth/login', loginRateLimiter, async (req, res, next) => {
       return res.status(401).json({ message: 'Invalid email or password' })
     }
 
-    const flow = String(req.body?.flow || '')
-    const selectedRole = String(req.body?.role || '').toUpperCase()
-    if (flow !== 'lockscreen') {
-      return res.status(403).json({ message: 'All accounts must use the shared lock screen.' })
-    }
-    if (user.role !== selectedRole || !['ADMIN', 'STAFF', 'DEV'].includes(selectedRole)) {
-      return res.status(403).json({ message: 'The selected role does not match this account.' })
-    }
+    // Standard email-and-password login is used for every account role.
     res.json({
       token: signToken(user),
       user: {
