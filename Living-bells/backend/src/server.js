@@ -959,8 +959,6 @@ app.delete('/api/dev/admins/:id', requireDevReady, async (req, res, next) => {
     if (!Number.isInteger(id) || id < 1) return res.status(400).json({ message: 'Invalid administrator id' })
     const admin = await prisma.user.findFirst({ where: { id, role: 'ADMIN', deletedAt: null }, select: { id: true, churchId: true } })
     if (!admin) return res.status(404).json({ message: 'Administrator account not found' })
-    const replacementEmail = `deleted-admin-${id}-${Date.now()}@deleted.invalid`
-    const randomPasswordHash = await bcrypt.hash(crypto.randomBytes(48).toString('hex'), 12)
     await prisma.$transaction(async tx => {
       const deletedAt = new Date()
       await retireUserAccount(tx, { id, role: 'ADMIN', deletedAt })
