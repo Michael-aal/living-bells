@@ -41,6 +41,7 @@ export default function DevDashboard({ user, onLogout, theme = 'light', onToggle
   const [developers, setDevelopers] = useState([])
   const [directory, setDirectory] = useState([])
   const [churches, setChurches] = useState([])
+  const [archivedChurches, setArchivedChurches] = useState([])
   const [adminForm, setAdminForm] = useState({ name: '', email: '', password: '' })
   const [adminSaving, setAdminSaving] = useState(false)
   const [loading, setLoading] = useState(true)
@@ -72,7 +73,7 @@ export default function DevDashboard({ user, onLogout, theme = 'light', onToggle
       setError('')
     }
     try {
-      const [overviewData, directoryData, invitationData, developerData, notificationData, applicationData, ticketData, registrationPolicyData, churchData] = await Promise.all([
+      const [overviewData, directoryData, invitationData, developerData, notificationData, applicationData, ticketData, registrationPolicyData, churchData, archivedChurchData] = await Promise.all([
         api.devOverview(),
         request('/api/dev/users'),
         request('/api/admin/staff/invitations'),
@@ -82,10 +83,12 @@ export default function DevDashboard({ user, onLogout, theme = 'light', onToggle
         api.supportTickets(),
         api.churchRegistrationPolicy(),
         request('/api/dev/churches'),
+        request('/api/dev/churches?includeInactive=true'),
       ])
       setOverview({ ...overviewData, users: directoryData?.counts || overviewData?.users || {} })
       setDirectory(directoryData?.users || [])
       setChurches(churchData || [])
+      setArchivedChurches((archivedChurchData || []).filter(church => !church.isActive))
       setInvitations(invitationData || [])
       setDevelopers(developerData || [])
       setNotifications(notificationData || [])
@@ -297,6 +300,7 @@ export default function DevDashboard({ user, onLogout, theme = 'light', onToggle
     ['applications', `Church applications ${applications.filter(item => item.status === 'PENDING' || item.status === 'NEEDS_INFO').length ? `(${applications.filter(item => item.status === 'PENDING' || item.status === 'NEEDS_INFO').length})` : ''}`],
     ['support', `Support tickets ${tickets.filter(item => !['RESOLVED', 'CLOSED'].includes(item.status)).length ? `(${tickets.filter(item => !['RESOLVED', 'CLOSED'].includes(item.status)).length})` : ''}`],
     ['users', 'Users'],
+    ['church-archive', `Church archive${archivedChurches.length ? ` (${archivedChurches.length})` : ''}`],
     ['invitations', 'Invitations'],
     ['developers', 'Developers'],
     ['security', 'Security'],
@@ -451,6 +455,14 @@ export default function DevDashboard({ user, onLogout, theme = 'light', onToggle
           <div className="dev-table-wrap"><table><thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Status</th><th>Created</th></tr></thead><tbody>
             {directory.filter(item => item.role !== 'ADMIN').map(item => <tr key={item.id}><td><strong>{item.name}</strong></td><td>{item.email}</td><td><span className="dev-status">{item.role}</span></td><td><span className={item.isActive ? 'dev-status ok' : 'dev-status off'}>{item.isActive ? 'Active' : 'Inactive'}</span></td><td>{date(item.createdAt)}</td></tr>)}
           </tbody></table></div>
+        </section>}
+
+
+        {tab === 'church-archive' && <section className="dev-panel">
+          <div className="dev-panel-head"><div><span className="dev-eyebrow">Historical workspaces</span><h2>Church archive</h2><p>Inactive and previously closed churches are kept here for reference. Archiving does not erase church records, reports, attendance, or financial history.</p></div><span className="dev-live">{archivedChurches.length} archived</span></div>
+          <div className="dev-table-wrap"><table><thead><tr><th>Church</th><th>Church ID</th><th>Status</th><th>Archived / created</th></tr></thead><tbody>
+            {archivedChurches.map(church => <tr key={church.id}><td><strong>{church.name}</strong></td><td>#{church.id}</td><td><span className="dev-status off">Archived · Inactive</span></td><td>{date(church.createdAt)}</td></tr>)}
+          </tbody></table>{!archivedChurches.length && <div className="dev-empty">No past churches have been archived yet. Deactivated churches will appear here automatically.</div>}</div>
         </section>}
 
         {tab === 'invitations' && <section className="dev-panel">
