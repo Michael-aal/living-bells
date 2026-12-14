@@ -368,6 +368,12 @@ app.post('/api/auth/register', registrationRateLimiter, async (req, res, next) =
     try {
       user = await prisma.$transaction(async tx => {
         if (invitation) {
+          const church = await tx.church.findUnique({ where: { id: invitation.churchId }, select: { isActive: true } })
+          if (!church?.isActive) {
+            const error = new Error('This church is inactive. Staff registration is paused.')
+            error.code = 'STAFF_CHURCH_INACTIVE'
+            throw error
+          }
           const consumed = await tx.staffInvitation.updateMany({
             where: { id: invitation.id, usedAt: null, expiresAt: { gt: new Date() } },
             data: { usedAt: new Date() },
@@ -391,11 +397,13 @@ app.post('/api/auth/register', registrationRateLimiter, async (req, res, next) =
             emailVerifiedAt: new Date(),
           },
         })
-      })
+      }, { isolationLevel: 'Serializable' })
     } catch (error) {
       if (error?.code === 'STAFF_INVITATION_UNAVAILABLE') {
         return res.status(409).json({ message: error.message })
       }
+      if (error?.code === 'STAFF_CHURCH_INACTIVE') return res.status(403).json({ message: error.message })
+      if (error?.code === 'P2034') return res.status(409).json({ message: 'The church or invitation changed during registration. Please verify the code and try again.' })
       throw error
     }
 
@@ -1032,28 +1040,34 @@ app.delete('/api/dev/admins/:id', requireDevReady, async (req, res, next) => {
     if (!Number.isInteger(id) || id < 1) return res.status(400).json({ message: 'Invalid administrator id' })
     const admin = await prisma.user.findFirst({ where: { id, role: 'ADMIN', deletedAt: null }, select: { id: true, churchId: true } })
     if (!admin) return res.status(404).json({ message: 'Administrator account not found' })
-    const churchStaff = admin.churchId
-      ? await prisma.user.findMany({ where: { role: 'STAFF', churchId: admin.churchId, deletedAt: null }, select: { id: true } })
-      : []
-    const retirementTargets = [{ id: admin.id, role: 'ADMIN' }, ...churchStaff.map(member => ({ id: member.id, role: 'STAFF' }))]
-    const retirementHashes = await Promise.all(retirementTargets.map(async target => ({
-      ...target,
-      passwordHash: await bcrypt.hash(crypto.randomBytes(48).toString('hex'), 12),
-    })))
-    const passwordHashById = new Map(retirementHashes.map(target => [target.id, target.passwordHash]))
+    // One unknown random credential is safe to reuse as the replacement hash
+    // for every retired account. Hash once, before the transaction, regardless
+    // of church size.
+    const retirementPasswordHash = await bcrypt.hash(crypto.randomBytes(48).toString('hex'), 12)
     try {
       await prisma.$transaction(async tx => {
         const deletedAt = new Date()
-        await retireUserAccount(tx, { id, role: 'ADMIN', passwordHash: passwordHashById.get(id), deletedAt })
+        await retireUserAccount(tx, { id, role: 'ADMIN', passwordHash: retirementPasswordHash, deletedAt })
         if (admin.churchId) {
-          await tx.church.update({ where: { id: admin.churchId }, data: { isActive: false } })
+          const deactivated = await tx.church.updateMany({
+            where: { id: admin.churchId, isActive: true },
+            data: { isActive: false },
+          })
+          if (deactivated.count !== 1) throw new Error('The administrator church is already inactive or unavailable.')
+          // Query after deactivation so the transaction retires every staff
+          // account that existed at the point the church was closed.
+          const churchStaff = await tx.user.findMany({
+            where: { role: 'STAFF', churchId: admin.churchId, deletedAt: null },
+            select: { id: true },
+          })
           for (const member of churchStaff) {
-            await retireUserAccount(tx, { id: member.id, role: 'STAFF', passwordHash: passwordHashById.get(member.id), deletedAt })
+            await retireUserAccount(tx, { id: member.id, role: 'STAFF', passwordHash: retirementPasswordHash, deletedAt })
           }
         }
-      }, { timeout: 30000 })
+      }, { timeout: 30000, isolationLevel: 'Serializable' })
     } catch (error) {
       if (error?.code === 'ACCOUNT_NOT_FOUND') return res.status(409).json({ message: 'The administrator or one of its staff accounts changed during deletion. Refresh and retry.' })
+      if (error?.code === 'P2034') return res.status(409).json({ message: 'Church registration or account activity changed during deletion. Refresh and retry.' })
       throw error
     }
     res.json({ message: 'Administrator account deleted. Its church is deactivated and all staff accounts are retired; historical church records are preserved.' })
