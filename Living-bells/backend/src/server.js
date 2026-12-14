@@ -114,8 +114,8 @@ async function authenticate(req, res, next) {
   if (!token) return res.status(401).json({ message: 'Authentication required' })
   try {
     const claims = jwt.verify(token, JWT_SECRET)
-    const user = await prisma.user.findUnique({ where: { id: Number(claims.sub) }, select: { id: true, name: true, email: true, role: true, churchId: true, isActive: true } })
-    if (!user || !user.isActive) return res.status(401).json({ message: 'Account is inactive or no longer exists' })
+    const user = await prisma.user.findUnique({ where: { id: Number(claims.sub) }, select: { id: true, name: true, email: true, role: true, churchId: true, isActive: true, deletedAt: true } })
+    if (!user || !user.isActive || user.deletedAt) return res.status(401).json({ message: 'Account is inactive or no longer exists' })
     const adminNeedsChurchSetup = user.role === 'ADMIN' && !user.churchId
     if (user.role !== 'DEV' && !user.churchId && !adminNeedsChurchSetup) return res.status(403).json({ message: 'This account is not assigned to a church. Contact support.' })
     if (adminNeedsChurchSetup && !['/api/church/onboarding', '/api/auth/me'].includes(req.path)) return res.status(403).json({ message: 'Complete your Church & Admin Registration before accessing the dashboard.', code: 'CHURCH_SETUP_REQUIRED' })
@@ -156,6 +156,37 @@ function requireStaff(req, res, next) {
 
 function currentUserId(req) {
   return Number(req.user?.sub)
+}
+
+async function retireUserAccount(tx, { id, role, deletedAt = new Date() }) {
+  const normalizedRole = String(role || '').toUpperCase()
+  if (!['ADMIN', 'STAFF'].includes(normalizedRole)) {
+    throw new Error('Only Admin and Staff accounts can be retired through this operation.')
+  }
+
+  const randomCredential = crypto.randomBytes(48).toString('hex')
+  const passwordHash = await bcrypt.hash(randomCredential, 12)
+  const uniqueSuffix = crypto.randomBytes(8).toString('hex')
+  const accountLabel = normalizedRole === 'ADMIN' ? 'administrator' : 'staff member'
+
+  return tx.user.update({
+    where: { id },
+    data: {
+      name: `Deleted ${accountLabel}`,
+      email: `deleted-${normalizedRole.toLowerCase()}-${id}-${Date.now()}-${uniqueSuffix}@deleted.invalid`,
+      passwordHash,
+      isActive: false,
+      deletedAt,
+      resetTokenHash: null,
+      resetTokenExpiresAt: null,
+      emailVerifyTokenHash: null,
+      emailVerifyExpiresAt: null,
+      devRecoveryKeyEncrypted: null,
+      devRecoveryKeyNonce: null,
+      devRecoveryKeyCreatedAt: null,
+    },
+    select: { id: true, isActive: true, deletedAt: true },
+  })
 }
 
 function ownRecordFilter(req) {
@@ -324,7 +355,7 @@ app.post('/api/auth/login', async (req, res, next) => {
     }
 
     const user = await prisma.user.findUnique({ where: { email } })
-    if (!user) return res.status(401).json({ message: 'Invalid email or password' })
+    if (!user || user.deletedAt) return res.status(401).json({ message: 'Invalid email or password' })
     if (!user.isActive) return res.status(401).json({ message: 'This account is inactive. Contact your administrator.' })
     const adminNeedsChurchSetup = user.role === 'ADMIN' && !user.churchId
     if (user.role !== 'DEV' && !user.churchId && !adminNeedsChurchSetup) return res.status(403).json({ message: 'This account is not assigned to a church. Contact support.' })
@@ -932,16 +963,7 @@ app.delete('/api/dev/admins/:id', requireDevReady, async (req, res, next) => {
     const randomPasswordHash = await bcrypt.hash(crypto.randomBytes(48).toString('hex'), 12)
     await prisma.$transaction(async tx => {
       const deletedAt = new Date()
-      await tx.user.update({
-        where: { id },
-        data: {
-          name: 'Deleted administrator',
-          email: replacementEmail,
-          passwordHash: randomPasswordHash,
-          isActive: false,
-          deletedAt,
-        },
-      })
+      await retireUserAccount(tx, { id, role: 'ADMIN', deletedAt })
       if (admin.churchId) {
         await tx.church.update({ where: { id: admin.churchId }, data: { isActive: false } })
         const churchStaff = await tx.user.findMany({
@@ -949,20 +971,7 @@ app.delete('/api/dev/admins/:id', requireDevReady, async (req, res, next) => {
           select: { id: true },
         })
         for (const member of churchStaff) {
-          await tx.user.update({
-            where: { id: member.id },
-            data: {
-              name: 'Deleted staff member',
-              email: `deleted-staff-${member.id}-${Date.now()}-${crypto.randomBytes(4).toString('hex')}@deleted.invalid`,
-              passwordHash: await bcrypt.hash(crypto.randomBytes(48).toString('hex'), 12),
-              isActive: false,
-              deletedAt,
-              resetTokenHash: null,
-              resetTokenExpiresAt: null,
-              emailVerifyTokenHash: null,
-              emailVerifyExpiresAt: null,
-            },
-          })
+          await retireUserAccount(tx, { id: member.id, role: 'STAFF', deletedAt })
         }
       }
     })
@@ -1831,22 +1840,35 @@ app.delete('/api/admin/staff/:staffId', requireAdmin, async (req, res, next) => 
     })
     if (!staff) return res.status(404).json({ message: 'Staff member not found' })
     const deletedAt = new Date()
-    await prisma.user.update({
-      where: { id: staffId },
-      data: {
-        name: 'Deleted staff member',
-        email: `deleted-staff-${staffId}-${Date.now()}-${crypto.randomBytes(4).toString('hex')}@deleted.invalid`,
-        passwordHash: await bcrypt.hash(crypto.randomBytes(48).toString('hex'), 12),
-        isActive: false,
-        deletedAt,
-        resetTokenHash: null,
-        resetTokenExpiresAt: null,
-        emailVerifyTokenHash: null,
-        emailVerifyExpiresAt: null,
-      },
+    await prisma.$transaction(async tx => {
+      const result = await tx.user.updateMany({
+        where: { id: staffId, role: 'STAFF', deletedAt: null, ...(req.user.role === 'DEV' ? {} : { churchId: req.user.churchId }) },
+        data: {
+          name: 'Deleted staff member',
+          email: `deleted-staff-${staffId}-${Date.now()}-${crypto.randomBytes(8).toString('hex')}@deleted.invalid`,
+          passwordHash: await bcrypt.hash(crypto.randomBytes(48).toString('hex'), 12),
+          isActive: false,
+          deletedAt,
+          resetTokenHash: null,
+          resetTokenExpiresAt: null,
+          emailVerifyTokenHash: null,
+          emailVerifyExpiresAt: null,
+          devRecoveryKeyEncrypted: null,
+          devRecoveryKeyNonce: null,
+          devRecoveryKeyCreatedAt: null,
+        },
+      })
+      if (result.count !== 1) {
+        const error = new Error('Staff member was already deleted or is no longer available.')
+        error.code = 'STAFF_NOT_FOUND'
+        throw error
+      }
     })
     res.json({ message: 'Staff account deleted and deactivated. Historical records are preserved.', id: staffId })
-  } catch (error) { next(error) }
+  } catch (error) {
+    if (error?.code === 'STAFF_NOT_FOUND') return res.status(404).json({ message: error.message })
+    next(error)
+  }
 })
 
 app.get('/api/admin/staff/:staffId/reviews', requireAdmin, async (req, res, next) => {
