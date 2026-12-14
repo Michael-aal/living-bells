@@ -88,7 +88,12 @@ export default function Auth({ onAuthenticated, onBack, initialMode = 'login', t
       }
 
       if (mode === 'login') {
-        onBack?.()
+        const result = await api.login({ email, password: form.password })
+        localStorage.setItem('living_bells_token', result.token)
+        localStorage.removeItem('living_bells_offline_session')
+        localStorage.removeItem('living_bells_lock_identity')
+        localStorage.setItem('living_bells_user', JSON.stringify(result.user))
+        onAuthenticated(result.user)
         return
       }
 
@@ -130,7 +135,6 @@ export default function Auth({ onAuthenticated, onBack, initialMode = 'login', t
 
   return <main className="auth-shell"><button type="button" className="theme-toggle auth-theme-toggle" onClick={onToggleTheme} aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} mode`} title={`Switch to ${theme === 'dark' ? 'light' : 'dark'} mode`}><span aria-hidden="true">{theme === 'dark' ? '☀' : '☾'}</span><span className="theme-toggle-label">{theme === 'dark' ? 'Light mode' : 'Dark mode'}</span></button>
     <section className="auth-card">
-      {onBack && <button type="button" className="auth-back" onClick={onBack}>← Back to secure sign-in</button>}
       <div className="auth-brand"><span>L</span><div><b>Living Bells</b><small>Church operations</small></div></div>
       <span className="eyebrow">Secure workspace</span>
       <h1>{isRecovery ? 'Recover developer access' : isApplication ? 'Apply for Living Bells' : isActivation ? 'Activate your church account' : isLogin ? 'Welcome back' : 'Create your staff account'}</h1>
@@ -160,6 +164,11 @@ export default function Auth({ onAuthenticated, onBack, initialMode = 'login', t
       </div>}
 
       <form onSubmit={submit}>
+        {isLogin && <>
+          <label>Email<input type="email" value={form.email} onChange={e => update('email', e.target.value)} autoComplete="username" required /></label>
+          <label>Password<input type="password" value={form.password} onChange={e => update('password', e.target.value)} autoComplete="current-password" required /></label>
+          <button className="primary auth-submit" disabled={loading}>{loading ? 'Signing in…' : 'Sign in'}</button>
+        </>}
         {isApplication && !applicationSubmitted && <>
           <label>Church name<input value={application.churchName} onChange={e => setApplication(current => ({ ...current, churchName: e.target.value }))} autoComplete="organization" required /></label>
           <label>Denomination (optional)<input value={application.denomination} onChange={e => setApplication(current => ({ ...current, denomination: e.target.value }))} /></label>
@@ -215,8 +224,6 @@ export default function Auth({ onAuthenticated, onBack, initialMode = 'login', t
           <label>Position (optional)<input value={form.position} onChange={e => update('position', e.target.value)} placeholder="Your role or position" /></label>
         </>}
 
-
-        {isLogin && <div className="auth-lockscreen-notice"><p>All accounts now sign in through the secure role-selection lock screen.</p><button type="button" className="primary auth-submit" onClick={onBack}>Continue to secure sign-in</button></div>}
 
         {(!isRecovery && !isApplication && (isActivation || (mode === 'register' && invitation))) && <>
           <label>Password<input type="password" minLength="8" value={form.password} onChange={e => update('password', e.target.value)} autoComplete="new-password" required /></label>
