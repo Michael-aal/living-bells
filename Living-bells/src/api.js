@@ -27,7 +27,7 @@ function dispatchSyncState() {
 
 function expireClientSession() {
   let email = ''
-  try { email = JSON.parse(localStorage.getItem('living_bells_user') || 'null')?.email || '' } catch { email = '' }
+  try { email = JSON.parse(localStorage.getItem('living_bells_user') || 'null')?.email || '' } catch { /* Keep the fallback empty when storage is unavailable. */ }
   localStorage.removeItem('living_bells_token')
   localStorage.removeItem('living_bells_offline_session')
   localStorage.removeItem('living_bells_user')
