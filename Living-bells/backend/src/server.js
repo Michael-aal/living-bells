@@ -967,13 +967,15 @@ app.patch('/api/dev/security/password', requireDevReady, async (req, res, next) 
   } catch (error) { next(error) }
 })
 
-app.get('/api/dev/churches', requireDevReady, async (_req, res, next) => {
+app.get('/api/dev/churches', requireDevReady, async (req, res, next) => {
   try {
+    const includeInactive = req.query.includeInactive === 'true'
     const churches = await prisma.church.findMany({
-      where: { isActive: true },
+      where: includeInactive ? {} : { isActive: true },
       orderBy: { name: 'asc' },
-      select: { id: true, name: true },
+      select: { id: true, name: true, isActive: true, createdAt: true },
     })
+    res.set('Cache-Control', 'no-store')
     res.json(churches)
   } catch (error) { next(error) }
 })
