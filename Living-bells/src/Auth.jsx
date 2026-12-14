@@ -220,7 +220,7 @@ export default function Auth({ onAuthenticated, onBack, initialMode = 'login', t
 
         {(!isRecovery && !isApplication && (isActivation || (mode === 'register' && invitation))) && <>
           <label>Password<input type="password" minLength="8" value={form.password} onChange={e => update('password', e.target.value)} autoComplete="new-password" required /></label>
-          {(isActivation || mode === 'register') && <label>Confirm password<input type="password" minLength="8" value={form.confirmPassword} onChange={e => update('confirmPassword', e.target.value)} autoComplete="new-password" required /></label>
+          {(isActivation || mode === 'register') && <label>Confirm password<input type="password" minLength="8" value={form.confirmPassword} onChange={e => update('confirmPassword', e.target.value)} autoComplete="new-password" required /></label>}
         </>}
 
         {isApplication && !applicationSubmitted && <button className="primary auth-submit" disabled={loading}>{loading ? 'Submitting application…' : 'Submit church application'}</button>}
