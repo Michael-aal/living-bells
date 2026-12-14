@@ -174,7 +174,6 @@ function App() {
   useEffect(() => {
     const handleExpired = () => {
       setUser(null)
-      setShowAuth(false)
       setPage('dashboard')
       setAttendance([]); setAttendanceOptions([]); setExpenses([]); setFinances([])
       setWeeklyReports([]); setActivities([]); setStaff([]); setStaffInvitations([])
@@ -187,7 +186,6 @@ function App() {
         localStorage.removeItem('living_bells_offline_session')
         localStorage.removeItem('living_bells_user')
         setUser(null)
-        setShowAuth(false)
         setSync('Connection restored · sign in to verify your account')
         return
       }
@@ -352,7 +350,7 @@ function App() {
 
   if (!authReady) return <main className="auth-shell"><section className="auth-card"><div className="auth-brand"><span>L</span><div><b>Living Bells</b><small>Church operations</small></div></div><p role="status">Verifying your session…</p></section></main>
 
-  if (!user) return <Auth theme={theme} onToggleTheme={toggleTheme} initialMode={authMode} onAuthenticated={setUser} />
+  if (!user) return <Auth theme={theme} onToggleTheme={toggleTheme} onAuthenticated={setUser} />
   if (user.role === 'DEV' && user.mustChangePassword) return <DevPasswordSetup user={user} theme={theme} onToggleTheme={toggleTheme} onCompleted={setUser} onLogout={logout} />
   if (user.role === 'ADMIN' && (user.setupRequired === true || (Object.prototype.hasOwnProperty.call(user, 'churchId') && !user.churchId))) return <ChurchOnboarding user={user} theme={theme} onToggleTheme={toggleTheme} onCompleted={updated => { localStorage.setItem('living_bells_user', JSON.stringify(updated)); setUser(updated) }} onLogout={logout} />
   if (user.role === 'DEV') return <DevDashboard user={user} theme={theme} onToggleTheme={toggleTheme} onLogout={logout} />
