@@ -169,8 +169,8 @@ async function retireUserAccount(tx, { id, role, deletedAt = new Date() }) {
   const uniqueSuffix = crypto.randomBytes(8).toString('hex')
   const accountLabel = normalizedRole === 'ADMIN' ? 'administrator' : 'staff member'
 
-  return tx.user.update({
-    where: { id },
+  const result = await tx.user.updateMany({
+    where: { id, role: normalizedRole, deletedAt: null },
     data: {
       name: `Deleted ${accountLabel}`,
       email: `deleted-${normalizedRole.toLowerCase()}-${id}-${Date.now()}-${uniqueSuffix}@deleted.invalid`,
@@ -185,8 +185,13 @@ async function retireUserAccount(tx, { id, role, deletedAt = new Date() }) {
       devRecoveryKeyNonce: null,
       devRecoveryKeyCreatedAt: null,
     },
-    select: { id: true, isActive: true, deletedAt: true },
   })
+  if (result.count !== 1) {
+    const error = new Error('Account was already deleted or is no longer available.')
+    error.code = 'ACCOUNT_NOT_FOUND'
+    throw error
+  }
+  return { id, isActive: false, deletedAt }
 }
 
 function ownRecordFilter(req) {
@@ -1839,32 +1844,11 @@ app.delete('/api/admin/staff/:staffId', requireAdmin, async (req, res, next) => 
     if (!staff) return res.status(404).json({ message: 'Staff member not found' })
     const deletedAt = new Date()
     await prisma.$transaction(async tx => {
-      const result = await tx.user.updateMany({
-        where: { id: staffId, role: 'STAFF', deletedAt: null, ...(req.user.role === 'DEV' ? {} : { churchId: req.user.churchId }) },
-        data: {
-          name: 'Deleted staff member',
-          email: `deleted-staff-${staffId}-${Date.now()}-${crypto.randomBytes(8).toString('hex')}@deleted.invalid`,
-          passwordHash: await bcrypt.hash(crypto.randomBytes(48).toString('hex'), 12),
-          isActive: false,
-          deletedAt,
-          resetTokenHash: null,
-          resetTokenExpiresAt: null,
-          emailVerifyTokenHash: null,
-          emailVerifyExpiresAt: null,
-          devRecoveryKeyEncrypted: null,
-          devRecoveryKeyNonce: null,
-          devRecoveryKeyCreatedAt: null,
-        },
-      })
-      if (result.count !== 1) {
-        const error = new Error('Staff member was already deleted or is no longer available.')
-        error.code = 'STAFF_NOT_FOUND'
-        throw error
-      }
+      await retireUserAccount(tx, { id: staffId, role: 'STAFF', deletedAt })
     })
     res.json({ message: 'Staff account deleted and deactivated. Historical records are preserved.', id: staffId })
   } catch (error) {
-    if (error?.code === 'STAFF_NOT_FOUND') return res.status(404).json({ message: error.message })
+    if (error?.code === 'ACCOUNT_NOT_FOUND') return res.status(404).json({ message: 'Staff member was already deleted or is no longer available.' })
     next(error)
   }
 })
