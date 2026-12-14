@@ -20,6 +20,8 @@ const RESEND_API_KEY = String(process.env.RESEND_API_KEY || '').trim()
 const RESEND_FROM_EMAIL = String(process.env.RESEND_FROM_EMAIL || '').trim()
 const APP_BASE_URL = String(process.env.APP_BASE_URL || 'https://living-bells.vercel.app').replace(/\/$/, '')
 const IS_PRODUCTION = process.env.NODE_ENV === 'production' || Boolean(process.env.RENDER_SERVICE_ID)
+// Emergency platform lock: only Developer accounts may authenticate until this is explicitly lifted.
+const DEVELOPER_ONLY_MODE = true
 
 const devRecoveryRequestWindows = new Map()
 const devRecoveryAttemptWindows = new Map()
@@ -185,6 +187,7 @@ async function authenticate(req, res, next) {
     const claims = jwt.verify(token, JWT_SECRET)
     const user = await prisma.user.findUnique({ where: { id: Number(claims.sub) }, select: { id: true, name: true, email: true, role: true, churchId: true, isActive: true, deletedAt: true } })
     if (!user || !user.isActive || user.deletedAt) return res.status(401).json({ message: 'Account is inactive or no longer exists' })
+    if (DEVELOPER_ONLY_MODE && user.role !== 'DEV') return res.status(403).json({ message: 'Living Bells is temporarily restricted to Developer accounts.' })
     const adminNeedsChurchSetup = user.role === 'ADMIN' && !user.churchId
     if (user.role !== 'DEV' && !user.churchId && !adminNeedsChurchSetup) return res.status(403).json({ message: 'This account is not assigned to a church. Contact support.' })
     if (adminNeedsChurchSetup && !['/api/church/onboarding', '/api/auth/me'].includes(req.path)) return res.status(403).json({ message: 'Complete your Church & Admin Registration before accessing the dashboard.', code: 'CHURCH_SETUP_REQUIRED' })
@@ -327,6 +330,7 @@ app.post('/api/auth/register', registrationRateLimiter, async (req, res, next) =
   try {
     const { name, email, password, role = 'STAFF', inviteCode } = req.body
     const normalizedRole = String(role).toUpperCase()
+    if (DEVELOPER_ONLY_MODE && normalizedRole !== 'DEV') return res.status(403).json({ message: 'New non-Developer registrations are temporarily disabled.' })
 
     if (!password) return res.status(400).json({ message: 'Password is required' })
     if (String(password).length < 8) return res.status(400).json({ message: 'Password must be at least 8 characters' })
@@ -437,6 +441,7 @@ app.post('/api/auth/login', loginRateLimiter, async (req, res, next) => {
 
     const user = await prisma.user.findUnique({ where: { email } })
     if (!user || user.deletedAt) return res.status(401).json({ message: 'Invalid email or password' })
+    if (DEVELOPER_ONLY_MODE && user.role !== 'DEV') return res.status(403).json({ message: 'Living Bells is temporarily restricted to Developer accounts.' })
     if (!user.isActive) return res.status(401).json({ message: 'This account is inactive. Contact your administrator.' })
     const adminNeedsChurchSetup = user.role === 'ADMIN' && !user.churchId
     if (user.role !== 'DEV' && !user.churchId && !adminNeedsChurchSetup) return res.status(403).json({ message: 'This account is not assigned to a church. Contact support.' })
@@ -991,6 +996,7 @@ app.get('/api/dev/admins', requireDevReady, async (_req, res, next) => {
 
 app.post('/api/dev/admins', requireDevReady, async (req, res, next) => {
   try {
+    if (DEVELOPER_ONLY_MODE) return res.status(403).json({ message: 'Admin creation is disabled while Developer-only mode is active.' })
     const name = String(req.body?.name || '').trim()
     const email = String(req.body?.email || '').trim().toLowerCase()
     const password = String(req.body?.password || '')
@@ -1134,6 +1140,42 @@ app.get('/api/dev/overview', requireDevReady, async (req, res, next) => {
   } catch (error) {
     next(error)
   }
+})
+
+app.post('/api/dev/security/deactivate-non-developers', requireDevReady, async (_req, res, next) => {
+  try {
+    const deactivatedAt = new Date()
+    const result = await prisma.$transaction(async tx => {
+      const users = await tx.user.updateMany({
+        where: { role: { not: 'DEV' }, isActive: true },
+        data: { isActive: false },
+      })
+      const churches = await tx.church.updateMany({
+        where: { isActive: true },
+        data: { isActive: false },
+      })
+      const invitations = await tx.staffInvitation.updateMany({
+        where: { usedAt: null },
+        data: { usedAt: deactivatedAt },
+      })
+      const developers = await tx.user.count({ where: { role: 'DEV', isActive: true, deletedAt: null } })
+      const remainingActiveNonDevelopers = await tx.user.count({
+        where: { role: { not: 'DEV' }, isActive: true, deletedAt: null },
+      })
+      const remainingActiveChurches = await tx.church.count({ where: { isActive: true } })
+      if (remainingActiveNonDevelopers !== 0 || remainingActiveChurches !== 0) {
+        throw new Error('Developer-only lockdown verification failed; transaction rolled back.')
+      }
+      return { usersDeactivated: users.count, churchesDeactivated: churches.count, invitationsInvalidated: invitations.count, activeDevelopers: developers }
+    }, { timeout: 30000, isolationLevel: 'Serializable' })
+    res.set('Cache-Control', 'no-store')
+    res.json({
+      success: true,
+      message: 'All non-Developer accounts and churches are inactive. Historical records are preserved.',
+      ...result,
+      developerOnlyMode: DEVELOPER_ONLY_MODE,
+    })
+  } catch (error) { next(error) }
 })
 
 app.get('/api/dev/users', requireDevReady, async (_req, res, next) => {
