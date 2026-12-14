@@ -1107,7 +1107,7 @@ app.post('/api/dev/developers', requireDevReady, async (req, res, next) => {
   } catch (error) { next(error) }
 })
 
-app.get('/api/dev/overview', requireDevReady, async (_req, res, next) => {
+app.get('/api/dev/overview', requireDevReady, async (req, res, next) => {
   try {
     const [total, active, staff, admins, developers, activities, attendance, finances, weeklyReports, pendingInvitations, latestReport] = await Promise.all([
       prisma.user.count({ where: { deletedAt: null } }),
