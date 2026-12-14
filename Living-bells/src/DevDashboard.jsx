@@ -101,6 +101,20 @@ export default function DevDashboard({ user, onLogout, theme = 'light', onToggle
 
   useEffect(() => { Promise.resolve().then(() => load({ initial: true })) }, [])
 
+  async function deactivateAllNonDevelopers() {
+    const confirmed = window.confirm('Deactivate EVERY non-Developer account and EVERY church? This blocks Admin and Staff access, invalidates unused staff invitations, and preserves all historical records. Developer accounts remain active. This action cannot be undone from this screen.')
+    if (!confirmed) return
+    setError('')
+    setNotice('')
+    try {
+      const result = await request('/api/dev/security/deactivate-non-developers', { method: 'POST' })
+      setNotice(`Lockdown complete: ${result.usersDeactivated} accounts deactivated, ${result.churchesDeactivated} churches deactivated, and ${result.invitationsInvalidated} invitations invalidated. ${result.activeDevelopers} Developer accounts remain active.`)
+      await load()
+    } catch (err) {
+      setError(err.message || 'Could not complete the Developer-only lockdown')
+    }
+  }
+
   async function loadRecoveryKey() {
     setError('')
     try {
@@ -473,7 +487,12 @@ export default function DevDashboard({ user, onLogout, theme = 'light', onToggle
           </tbody></table></div>
         </section>}
 
-        {tab === 'security' && <section className="dev-two-col">
+        {tab === 'security' && <><section className="dev-panel dev-security-lockdown">
+          <div className="dev-panel-head"><div><span className="dev-eyebrow">Emergency access control</span><h2>Developer-only lockdown</h2><p>Deactivate every non-Developer account and church in one verified database transaction. Existing records are preserved and active sessions are rejected by the backend.</p></div><span className="dev-status off">Restricted mode</span></div>
+          <button type="button" className="dev-danger" onClick={deactivateAllNonDevelopers}>Deactivate all Admins, Staff and churches</button>
+          <small>This operation preserves Developer accounts. The backend also blocks non-Developer authentication and new non-Developer registrations while Developer-only mode is enabled.</small>
+        </section>
+        <section className="dev-two-col">
           <div className="dev-panel">
             <div className="dev-panel-head"><div><span className="dev-eyebrow">Account security</span><h2>Change developer password</h2><p>Update the password for the current developer account.</p></div></div>
             <form className="dev-password" onSubmit={changePassword}>
@@ -496,7 +515,7 @@ export default function DevDashboard({ user, onLogout, theme = 'light', onToggle
             <div><span>Authentication</span><strong>JWT + bcrypt</strong></div>
             <div><span>Registration</span><strong>Backend only</strong></div>
           </div>
-        </section>}
+        </section></>}
       </>}
     </main>
   </div>
