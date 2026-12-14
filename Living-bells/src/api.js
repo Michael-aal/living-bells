@@ -1,4 +1,4 @@
-import { enqueueRequest, getQueue, removeQueuedRequest, updateQueuedRequest, cacheResponse, getCachedResponse, queueCountForOwner, saveOfflineIdentity, verifyOfflineIdentity } from './offlineStore'
+import { enqueueRequest, getQueue, removeQueuedRequest, updateQueuedRequest, cacheResponse, getCachedResponse, queueCountForOwner, saveOfflineIdentity, verifyOfflineIdentity, removeOfflineIdentity } from './offlineStore'
 
 const BASE = import.meta.env.VITE_API_BASE_URL || ''
 
@@ -25,6 +25,16 @@ function dispatchSyncState() {
   window.dispatchEvent(new CustomEvent('living-bells-sync'))
 }
 
+function expireClientSession() {
+  let email = ''
+  try { email = JSON.parse(localStorage.getItem('living_bells_user') || 'null')?.email || '' } catch {}
+  localStorage.removeItem('living_bells_token')
+  localStorage.removeItem('living_bells_offline_session')
+  localStorage.removeItem('living_bells_user')
+  if (email) removeOfflineIdentity(email).catch(() => {})
+  window.dispatchEvent(new CustomEvent('living-bells-session-expired'))
+}
+
 export async function apiRequest(path, options = {}) {
   const method = String(options.method || 'GET').toUpperCase()
   const headers = { 'Content-Type': 'application/json', ...authHeaders(), ...(options.headers || {}) }
@@ -36,15 +46,14 @@ export async function apiRequest(path, options = {}) {
 
     if (!response.ok) {
       if (response.status === 401) {
-        localStorage.removeItem('living_bells_token')
-        localStorage.removeItem('living_bells_user')
+        expireClientSession()
         throw new Error(data.message || 'Your session has expired. Please sign in again.')
       }
       if (response.status === 403) throw new Error(data.message || 'You do not have permission to perform this action.')
       throw new Error(data.message || 'API request failed (' + response.status + ')')
     }
 
-    if (method === 'GET') {
+    if (method === 'GET' && !path.startsWith('/api/auth/')) {
       await cacheResponse(cacheKey(path), data).catch(() => {})
     }
     return data
@@ -53,7 +62,7 @@ export async function apiRequest(path, options = {}) {
     if (!networkFailure) throw error
     error.networkFailure = true
 
-    if (method === 'GET') {
+    if (method === 'GET' && !path.startsWith('/api/auth/')) {
       const cached = await getCachedResponse(cacheKey(path)).catch(() => null)
       if (cached !== null) return cached
       throw new Error('Offline and this data has not been cached on this device yet.', { cause: error })
@@ -104,7 +113,7 @@ export async function syncOfflineQueue() {
       })
 
       if (response.status === 401) {
-        localStorage.removeItem('living_bells_token')
+        expireClientSession()
         blocked = true
         break
       }
