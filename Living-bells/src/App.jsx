@@ -109,8 +109,6 @@ function App() {
     try { return JSON.parse(localStorage.getItem('living_bells_user') || 'null') } catch { return null }
   })
   const [page, setPage] = useState('dashboard')
-  const [showAuth, setShowAuth] = useState(() => new URLSearchParams(window.location.hash.slice(1)).has('churchActivation'))
-  const [authMode, setAuthMode] = useState(() => new URLSearchParams(window.location.hash.slice(1)).has('churchActivation') ? 'activate' : 'login')
   const [reportEditDate, setReportEditDate] = useState(null)
   const [attendanceEditDate, setAttendanceEditDate] = useState(null)
   const [financeEditDate, setFinanceEditDate] = useState(null)
