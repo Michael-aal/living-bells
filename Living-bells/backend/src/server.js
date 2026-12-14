@@ -1150,6 +1150,10 @@ app.post('/api/dev/security/deactivate-non-developers', requireDevReady, async (
         where: { role: { not: 'DEV' }, isActive: true },
         data: { isActive: false },
       })
+      const developersReactivated = await tx.user.updateMany({
+        where: { role: 'DEV', deletedAt: null, isActive: false },
+        data: { isActive: true },
+      })
       const churches = await tx.church.updateMany({
         where: { isActive: true },
         data: { isActive: false },
@@ -1166,7 +1170,7 @@ app.post('/api/dev/security/deactivate-non-developers', requireDevReady, async (
       if (remainingActiveNonDevelopers !== 0 || remainingActiveChurches !== 0) {
         throw new Error('Developer-only lockdown verification failed; transaction rolled back.')
       }
-      return { usersDeactivated: users.count, churchesDeactivated: churches.count, invitationsInvalidated: invitations.count, activeDevelopers: developers }
+      return { usersDeactivated: users.count, developersReactivated: developersReactivated.count, churchesDeactivated: churches.count, invitationsInvalidated: invitations.count, activeDevelopers: developers }
     }, { timeout: 30000, isolationLevel: 'Serializable' })
     res.set('Cache-Control', 'no-store')
     res.json({
