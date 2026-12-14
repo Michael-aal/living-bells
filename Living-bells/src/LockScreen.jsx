@@ -4,7 +4,7 @@ import './lock-screen.css'
 function readIdentity() { try { return JSON.parse(localStorage.getItem('living_bells_lock_identity') || 'null') } catch { return null } }
 function initials(name = '') { return String(name).trim().split(/\s+/).slice(0, 2).map(part => part[0] || '').join('').toUpperCase() || 'L' }
 
-export default function LockScreen({ onAuthenticated, onStaffRegistration, theme = 'dark', onToggleTheme = () => {} }) {
+export default function LockScreen({ onAuthenticated, onStaffRegistration, onDeveloperRecovery, theme = 'dark', onToggleTheme = () => {} }) {
   const [identity] = useState(readIdentity)
   const [role, setRole] = useState('')
   const [stage, setStage] = useState('role')
@@ -51,6 +51,7 @@ export default function LockScreen({ onAuthenticated, onStaffRegistration, theme
         <button className="lb-auth-role-card" type="button" onClick={() => chooseRole('ADMIN')}><span className="lb-auth-role-icon">A</span><span><b>Administrator</b><small>Church management access</small></span><span className="lb-auth-chevron">›</span></button>
         <button className="lb-auth-role-card" type="button" onClick={() => chooseRole('STAFF')}><span className="lb-auth-role-icon">S</span><span><b>Staff</b><small>Staff workspace access</small></span><span className="lb-auth-chevron">›</span></button>
         <button className="lb-auth-role-card" type="button" onClick={() => chooseRole('DEV')}><span className="lb-auth-role-icon">D</span><span><b>Developer</b><small>Platform administration access</small></span><span className="lb-auth-chevron">›</span></button>
+        <button type="button" className="lb-auth-register" onClick={onDeveloperRecovery}>Forgot Developer password?</button>
       </section>
     </>}
     {stage === 'identity' && <>
