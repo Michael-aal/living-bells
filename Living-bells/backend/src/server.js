@@ -101,8 +101,77 @@ async function createDevRecoveryNotification(userId) {
   })
 }
 
-app.use(cors())
+const allowedOrigins = new Set([
+  APP_BASE_URL,
+  ...String(process.env.CORS_ORIGINS || '').split(',').map(value => value.trim()).filter(Boolean),
+].map(value => {
+  try { return new URL(value).origin } catch { return null }
+}).filter(Boolean))
+
+if (!IS_PRODUCTION) {
+  for (const origin of ['http://localhost:3000', 'http://localhost:4173', 'http://localhost:5173']) allowedOrigins.add(origin)
+}
+
+app.set('trust proxy', 1)
+app.use(cors({
+  origin(origin, callback) {
+    if (!origin || allowedOrigins.has(origin)) return callback(null, true)
+    const error = new Error('Origin is not allowed by the Living Bells API.')
+    error.code = 'CORS_ORIGIN_DENIED'
+    callback(error)
+  },
+  methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+  allowedHeaders: ['Content-Type', 'Authorization', 'X-Client-Request-Id'],
+  maxAge: 86400,
+}))
 app.use(express.json({ limit: '1mb' }))
+
+// Per-process fallback limiter. Keep the map bounded; use a shared store if the
+// API is later scaled across multiple instances.
+function createIpRateLimiter({ limit, windowMs, message }) {
+  const windows = new Map()
+  return (req, res, next) => {
+    const now = Date.now()
+    const key = req.ip || req.socket?.remoteAddress || 'unknown'
+    let window = windows.get(key)
+    if (!window || now - window.startedAt >= windowMs) {
+      window = { startedAt: now, count: 0 }
+      windows.set(key, window)
+    }
+    if (window.count >= limit) {
+      res.set('Retry-After', String(Math.max(1, Math.ceil((windowMs - (now - window.startedAt)) / 1000))))
+      return res.status(429).json({ message })
+    }
+    window.count += 1
+    if (windows.size > 10000) {
+      for (const [address, entry] of windows) {
+        if (now - entry.startedAt >= windowMs) windows.delete(address)
+      }
+    }
+    next()
+  }
+}
+
+const loginRateLimiter = createIpRateLimiter({
+  limit: 10,
+  windowMs: 15 * 60 * 1000,
+  message: 'Too many sign-in attempts. Please wait 15 minutes before trying again.',
+})
+const registrationRateLimiter = createIpRateLimiter({
+  limit: 8,
+  windowMs: 60 * 60 * 1000,
+  message: 'Too many registration attempts. Please try again later.',
+})
+const activationRateLimiter = createIpRateLimiter({
+  limit: 5,
+  windowMs: 15 * 60 * 1000,
+  message: 'Too many activation attempts. Please wait before trying again.',
+})
+const bootstrapRateLimiter = createIpRateLimiter({
+  limit: 5,
+  windowMs: 15 * 60 * 1000,
+  message: 'Too many bootstrap attempts. Please wait before trying again.',
+})
 
 function signToken(user) {
   return jwt.sign({ sub: user.id, role: user.role, name: user.name, email: user.email }, JWT_SECRET, { expiresIn: process.env.JWT_EXPIRES_IN || '7d' })
@@ -158,14 +227,13 @@ function currentUserId(req) {
   return Number(req.user?.sub)
 }
 
-async function retireUserAccount(tx, { id, role, deletedAt = new Date() }) {
+async function retireUserAccount(tx, { id, role, passwordHash, deletedAt = new Date() }) {
   const normalizedRole = String(role || '').toUpperCase()
   if (!['ADMIN', 'STAFF'].includes(normalizedRole)) {
     throw new Error('Only Admin and Staff accounts can be retired through this operation.')
   }
 
-  const randomCredential = crypto.randomBytes(48).toString('hex')
-  const passwordHash = await bcrypt.hash(randomCredential, 12)
+  if (typeof passwordHash !== 'string' || !passwordHash) throw new Error('A precomputed retirement credential hash is required.')
   const uniqueSuffix = crypto.randomBytes(8).toString('hex')
   const accountLabel = normalizedRole === 'ADMIN' ? 'administrator' : 'staff member'
 
@@ -217,7 +285,7 @@ app.get('/api/auth/staff-invitation', async (req, res, next) => {
   }
 })
 
-app.post('/api/auth/dev-bootstrap', async (req, res, next) => {
+app.post('/api/auth/dev-bootstrap', bootstrapRateLimiter, async (req, res, next) => {
   try {
     const bootstrapKey = String(process.env.DEV_BOOTSTRAP_KEY || '').trim()
     const suppliedKey = String(req.body?.bootstrapKey || '').trim()
@@ -255,7 +323,7 @@ app.post('/api/auth/dev-bootstrap', async (req, res, next) => {
   }
 })
 
-app.post('/api/auth/register', async (req, res, next) => {
+app.post('/api/auth/register', registrationRateLimiter, async (req, res, next) => {
   try {
     const { name, email, password, role = 'STAFF', inviteCode } = req.body
     const normalizedRole = String(role).toUpperCase()
@@ -350,7 +418,7 @@ app.post('/api/auth/register', async (req, res, next) => {
   }
 })
 
-app.post('/api/auth/login', async (req, res, next) => {
+app.post('/api/auth/login', loginRateLimiter, async (req, res, next) => {
   try {
     const email = String(req.body.email || '').trim().toLowerCase()
     const password = String(req.body.password || '')
@@ -780,7 +848,7 @@ app.post('/api/church-applications', async (req, res, next) => {
   }
 })
 
-app.post('/api/church-applications/activate', async (req, res, next) => {
+app.post('/api/church-applications/activate', activationRateLimiter, async (req, res, next) => {
   try {
     const token = String(req.body?.token || '').trim()
     const password = String(req.body?.password || '')
@@ -964,20 +1032,30 @@ app.delete('/api/dev/admins/:id', requireDevReady, async (req, res, next) => {
     if (!Number.isInteger(id) || id < 1) return res.status(400).json({ message: 'Invalid administrator id' })
     const admin = await prisma.user.findFirst({ where: { id, role: 'ADMIN', deletedAt: null }, select: { id: true, churchId: true } })
     if (!admin) return res.status(404).json({ message: 'Administrator account not found' })
-    await prisma.$transaction(async tx => {
-      const deletedAt = new Date()
-      await retireUserAccount(tx, { id, role: 'ADMIN', deletedAt })
-      if (admin.churchId) {
-        await tx.church.update({ where: { id: admin.churchId }, data: { isActive: false } })
-        const churchStaff = await tx.user.findMany({
-          where: { role: 'STAFF', churchId: admin.churchId, deletedAt: null },
-          select: { id: true },
-        })
-        for (const member of churchStaff) {
-          await retireUserAccount(tx, { id: member.id, role: 'STAFF', deletedAt })
+    const churchStaff = admin.churchId
+      ? await prisma.user.findMany({ where: { role: 'STAFF', churchId: admin.churchId, deletedAt: null }, select: { id: true } })
+      : []
+    const retirementTargets = [{ id: admin.id, role: 'ADMIN' }, ...churchStaff.map(member => ({ id: member.id, role: 'STAFF' }))]
+    const retirementHashes = await Promise.all(retirementTargets.map(async target => ({
+      ...target,
+      passwordHash: await bcrypt.hash(crypto.randomBytes(48).toString('hex'), 12),
+    })))
+    const passwordHashById = new Map(retirementHashes.map(target => [target.id, target.passwordHash]))
+    try {
+      await prisma.$transaction(async tx => {
+        const deletedAt = new Date()
+        await retireUserAccount(tx, { id, role: 'ADMIN', passwordHash: passwordHashById.get(id), deletedAt })
+        if (admin.churchId) {
+          await tx.church.update({ where: { id: admin.churchId }, data: { isActive: false } })
+          for (const member of churchStaff) {
+            await retireUserAccount(tx, { id: member.id, role: 'STAFF', passwordHash: passwordHashById.get(member.id), deletedAt })
+          }
         }
-      }
-    })
+      }, { timeout: 30000 })
+    } catch (error) {
+      if (error?.code === 'ACCOUNT_NOT_FOUND') return res.status(409).json({ message: 'The administrator or one of its staff accounts changed during deletion. Refresh and retry.' })
+      throw error
+    }
     res.json({ message: 'Administrator account deleted. Its church is deactivated and all staff accounts are retired; historical church records are preserved.' })
   } catch (error) {
     next(error)
@@ -1843,8 +1921,9 @@ app.delete('/api/admin/staff/:staffId', requireAdmin, async (req, res, next) => 
     })
     if (!staff) return res.status(404).json({ message: 'Staff member not found' })
     const deletedAt = new Date()
+    const passwordHash = await bcrypt.hash(crypto.randomBytes(48).toString('hex'), 12)
     await prisma.$transaction(async tx => {
-      await retireUserAccount(tx, { id: staffId, role: 'STAFF', deletedAt })
+      await retireUserAccount(tx, { id: staffId, role: 'STAFF', passwordHash, deletedAt })
     })
     res.json({ message: 'Staff account deleted and deactivated. Historical records are preserved.', id: staffId })
   } catch (error) {
@@ -2141,6 +2220,7 @@ app.patch('/api/dev/support/tickets/:id', requireDevReady, async (req, res, next
 })
 
 app.use((error, _req, res, _next) => {
+  if (error?.code === 'CORS_ORIGIN_DENIED') return res.status(403).json({ message: 'This origin is not allowed to access the Living Bells API.' })
   if (error?.code === 'TENANT_RELATION_FORBIDDEN') return res.status(403).json({ message: 'A related record does not belong to this church.' })
   console.error(error)
   res.status(500).json({ message: 'Internal server error' })
